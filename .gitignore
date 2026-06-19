@@ -1,0 +1,9 @@
+# MacOS
+.DS_Store
+
+# Python
+.venv/
+.mypy_cache/
+.ruff_cache/
+dist/
+__pycache__/
