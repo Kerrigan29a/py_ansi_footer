@@ -4,17 +4,46 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ansi-footer"
-version = "0.1.0"
+dynamic = ["version"]
 description = "ANSI terminal status bars and progress widgets for Python"
 readme = "README.md"
+authors = [{ name = "Javier Escalada Gómez", email = "kerrigan29a@gmail.com" }]
+license = "BSD-3-Clause-Clear"
+license-files = ["LICEN[CS]E.*"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
 dev = [
+    "build",
     "mypy",
     "ruff",
+    "twine",
     "ty",
+]
+
+[project.urls]
+Homepage = "https://github.com/Kerrigan29a/py_ansi_footer"
+Repository = "https://github.com/Kerrigan29a/py_ansi_footer"
+Issues = "https://github.com/Kerrigan29a/py_ansi_footer/issues"
+
+[tool.hatch.version]
+path = "src/ansi_footer/__init__.py"
+
+[tool.hatch.build]
+exclude = [
+    "/.agents",
+    "/.codex",
+    "/.local",
+    "/AGENTS.md",
 ]
 
 [tool.hatch.build.targets.wheel]

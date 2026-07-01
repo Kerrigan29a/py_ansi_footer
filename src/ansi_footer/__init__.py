@@ -1,5 +1,7 @@
 """ANSI terminal live regions and progress widgets."""
 
+__version__ = "0.1.0"
+
 from ansi_footer.footer import Footer
 from ansi_footer.style import (
     ASCIIStyle,

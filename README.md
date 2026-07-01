@@ -32,6 +32,12 @@ source-compatible API:
 - <https://github.com/Kerrigan29a/uiprogress>
 - <https://github.com/Kerrigan29a/uilive>
 
+## Python Support
+
+`ansi-footer` requires Python 3.12 or newer. The tested support matrix is Python
+3.12 through 3.14, including the free-threaded 3.14 build, matching the package
+classifiers and CI/CD workflows.
+
 ## Current Status
 
 The first implementation cut provides `Footer`, `Text`, `Status`, `Group`, and
@@ -317,26 +323,168 @@ The core should keep terminal effects at the boundary. Widget update and view
 logic should be testable as ordinary Python functions that return plain render
 data or strings before the status-bar shell writes ANSI sequences.
 
-## Development Setup
+## Installation
 
-The project requires Python 3.12 or newer.
+Use these commands when consuming a tagged release. This repository is private,
+so the calling environment must already be authenticated for GitHub access.
 
-Create a virtual environment and install the development extra:
+Install a tagged release from Git over HTTPS:
 
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+```console
+python -m pip install "ansi-footer @ git+https://github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
+```
+
+For private GitHub repositories, SSH is often the least surprising Git-based
+install because no token appears in project files:
+
+```console
+python -m pip install "ansi-footer @ git+ssh://git@github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
+```
+
+In another project's `pyproject.toml`, that can be written as:
+
+```toml
+dependencies = [
+    "ansi-footer @ git+ssh://git@github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z",
+]
+```
+
+For private release artifacts, download the wheel first with an authenticated
+tool, then install the local file. A direct `pip install
+https://github.com/.../releases/download/...` request does not normally reuse
+Git or SSH credentials.
+
+```console
+gh release download vX.Y.Z \
+  --repo Kerrigan29a/py_ansi_footer \
+  --pattern "ansi_footer-X.Y.Z-py3-none-any.whl" \
+  --dir /tmp/py_ansi_footer
+
+python -m pip install /tmp/py_ansi_footer/ansi_footer-X.Y.Z-py3-none-any.whl
+```
+
+## Private Project Integration
+
+When another private project needs an immediate `ansi-footer` change, keep a
+development checkout inside that project, ignore it from the parent repository,
+and install it editable into the parent project's virtual environment.
+
+From project `A`:
+
+```console
+mkdir -p .dev
+git clone git@github.com:Kerrigan29a/py_ansi_footer.git .dev/py_ansi_footer
+printf ".dev/\n" >> .gitignore
+python -m pip install -e .dev/py_ansi_footer
+```
+
+Then edit `.dev/py_ansi_footer` while working from project `A` in the same
+editor or Codex session. The editable install makes changes available
+immediately to project `A`.
+
+Check which checkout is being imported:
+
+```console
+python -c "import ansi_footer; print(ansi_footer.__file__)"
+```
+
+Commit and push the library change from the nested checkout:
+
+```console
+git -C .dev/py_ansi_footer status
+git -C .dev/py_ansi_footer add -A
+git -C .dev/py_ansi_footer commit -m "fix: describe the ansi-footer change"
+git -C .dev/py_ansi_footer push
+```
+
+Keep `.dev/py_ansi_footer` out of project `A`'s Git history. When the change is
+stable, tag an `ansi-footer` release and move project `A` back to a tagged
+dependency.
+
+If you prefer not to clone the repository twice, use a Git worktree from the
+main `py_ansi_footer` checkout:
+
+```console
+mkdir -p ~/Documents/project_A/.dev
+git -C ~/Documents/py_ansi_footer worktree add \
+  ~/Documents/project_A/.dev/py_ansi_footer \
+  -b feature/ansi-footer-change \
+  main
+
+cd ~/Documents/project_A
+python -m pip install -e .dev/py_ansi_footer
+```
+
+Use a separate branch for the worktree because Git cannot check out the same
+branch in two worktrees at once.
+
+## Development
+
+Use this section when working directly in this repository checkout. Create a
+virtual environment and install development dependencies:
+
+```console
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
 ```
 
 Runtime dependencies live in `project.dependencies`. Development-only tools
 live in the `dev` optional dependency group in `pyproject.toml`.
 
-## Verification
+Run the repeatable checks:
 
-Expected checks are:
+```console
+python -m ruff format --check src tests examples scripts
+python -m ruff check src tests examples scripts
+python -m ty check
+python -m mypy
+python -m unittest discover -s tests
+```
 
-- `ruff format --check`;
-- `ruff check`;
-- `ty check`;
-- `mypy`;
-- `.venv/bin/python -m unittest discover -s tests`.
+Format and fix lintable issues:
+
+```console
+python -m ruff format src tests examples scripts
+python -m ruff check --fix src tests examples scripts
+```
+
+Run examples from the editable install:
+
+```console
+python examples/simple.py --style ascii
+python examples/thread_pool.py --style ascii
+```
+
+Build and verify distribution artifacts:
+
+```console
+python -m build
+python -m twine check dist/*
+```
+
+After changing the package version, refresh editable metadata before checking
+the installed distribution version:
+
+```console
+python -m pip install -e ".[dev]"
+python scripts/check_release_version.py vX.Y.Z --check-installed
+```
+
+## Release
+
+Before releasing, update `__version__` in
+[src/ansi_footer/\_\_init\_\_.py](src/ansi_footer/__init__.py), run the checks,
+validate that the intended tag matches the package version, commit the version
+change, and create a semantic version tag:
+
+```console
+python scripts/check_release_version.py vX.Y.Z --check-installed
+```
+
+```console
+git tag vX.Y.Z
+git push origin main
+git push origin vX.Y.Z
+```
