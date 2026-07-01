@@ -1,57 +1,44 @@
 # ansi-footer
 
-`ansi-footer` provides small ANSI terminal status bars and progress widgets for
-Python programs.
+`ansi-footer` provides ANSI terminal footers for Python programs that still use
+ordinary `print()` output.
 
-The project is not a curses UI framework. It should write plain ANSI escape
-sequences to a text stream, keep normal `print()` output usable, and stay small
-enough to understand in one pass.
+The library is deliberately small. It is not a curses-style UI framework. A
+`Footer` reserves a live area at the bottom of the terminal, widgets render into
+that area, and normal output scrolls above it.
 
-## Scope
+Use it when a script or CLI needs visible progress without taking ownership of
+the whole terminal.
 
-The first implementation target is a live footer controller plus progress
-widgets:
+## Features
 
-- a `Footer` container that renders live widgets below normal output and can
-  update terminal metadata such as the window title;
-- conservative cursor anchoring so normal output continues above the live area
-  without querying cursor position or reading from stdin;
-- automatic live-area height calculation from widget content;
-- current terminal width passed to widgets during rendering;
-- a `Text` widget for live text;
-- a `Status` widget for stateful live status text;
-- a `Group` widget for visually nesting related live widgets under one
-  stateful status line;
-- progress bars with a known total;
-- ANSI escape sequences only, without `curses` or similar terminal UI
-  frameworks.
+- Bottom live region managed with ANSI escape sequences.
+- Ordinary `print()` output continues above the live region.
+- Footer height is calculated from widget output.
+- Widgets receive the current terminal width during rendering.
+- Non-TTY output stays silent, so redirected stdout is not polluted with ANSI.
+- Windows support uses public Win32 console APIs to enable virtual terminal
+  processing when possible.
+- Built-in widgets cover text, stateful status, determinate progress, and nested
+  groups.
+- Styles centralize status markers, progress cells, group tree prefixes, ETA
+  decoration, ellipsis, colors, and text formatting.
 
-The design is inspired by the interaction model of these projects, not by a
-source-compatible API:
+## Requirements
 
-- <https://github.com/Kerrigan29a/uiprogress>
-- <https://github.com/Kerrigan29a/uilive>
+`ansi-footer` requires Python 3.12 or newer.
 
-## Python Support
+The CI/CD workflows test Python 3.12 through 3.14, including the free-threaded
+3.14 build.
 
-`ansi-footer` requires Python 3.12 or newer. The tested support matrix is Python
-3.12 through 3.14, including the free-threaded 3.14 build, matching the package
-classifiers and CI/CD workflows.
-
-## Current Status
-
-The first implementation cut provides `Footer`, `Text`, `Status`, `Group`, and
-determinate `Progress`.
+## Quick Start
 
 ```python
 from ansi_footer import ASCIIStyle, Footer, Progress, Text
 
 with Footer(clear_on_exit=False, style=ASCIIStyle()) as footer:
-    status = Text("Starting")
-    progress = Progress(label="Download", total=100)
-
-    footer.add(status)
-    footer.add(progress)
+    status = footer.add(Text("Starting"))
+    progress = footer.add(Progress(label="Download", total=100))
 
     for value in range(1, 101):
         status.update(f"Downloaded {value} bytes")
@@ -64,27 +51,112 @@ with Footer(clear_on_exit=False, style=ASCIIStyle()) as footer:
     progress.finish_as_success()
 ```
 
-The snippet above is intentionally minimal and is not duplicated as a file.
-Runnable task examples:
+Runnable examples:
 
-- [examples/simple.py](examples/simple.py): sequential task simulation with
-  failures and interrupted pending tasks;
-- [examples/thread_pool.py](examples/thread_pool.py): concurrent task
-  simulation where worker tasks update their own progress bars.
+- [examples/simple.py](examples/simple.py): sequential task simulation.
+- [examples/thread_pool.py](examples/thread_pool.py): worker tasks update their
+  own progress bars while the main thread renders.
 
-The root package is the preferred public import surface for `Footer`, built-in
-widgets, styles, `Span`, terminal helpers, and widget state. The
-`ansi_footer.widgets` namespace only reexports widget classes and widget state.
+## Mental Model
 
-Task-oriented code should keep application work independent from concrete
-widgets. The examples use neutral callbacks such as `on_progress()` and
-`log(message)` inside task functions, then map task return values or exceptions
-to widget states in a small `_run_task` adapter. Group-level coordination, such
-as interrupting pending work or updating aggregate status, belongs in a separate
-`_run_until_failure` function.
+`Footer` owns terminal effects:
 
-`Group` is visual nesting, not task orchestration. It has its own stateful status
-line and renders child widgets with tree prefixes:
+- cursor movement;
+- line clearing;
+- scroll-region setup;
+- terminal title updates;
+- stream capability checks;
+- style distribution.
+
+Widgets own data and state. A widget implements `view(columns, style)` and
+returns one or more strings for the footer to draw. Widget rendering can be
+tested without a real terminal because the terminal boundary stays in `Footer`.
+
+`Footer.finish()` only closes the terminal representation. It clears the live
+area, or writes the current widget output as normal terminal output when
+`clear_on_exit=False`. It does not change widget state.
+
+Update widgets directly. This keeps application work independent from terminal
+rendering and lets worker threads update their own widgets while a coordinator
+thread calls `Footer.render()`.
+
+## Public API
+
+The root package is the preferred import surface:
+
+```python
+from ansi_footer import Footer, Group, GroupAll, GroupAny, Progress, Status, Text
+from ansi_footer import ASCIIStyle, DarkStyle, LightStyle, Span
+```
+
+`ansi_footer.widgets` only reexports widget classes and widget state or policy
+types. It does not reexport styling primitives.
+
+## Widgets
+
+### Text
+
+`Text` is the simplest widget. It shows live text and has no terminal state.
+
+```python
+status = footer.add(Text("Starting"))
+status.update("Working")
+```
+
+`Text` keeps its elapsed timer running while it exists unless
+`show_elapsed=False` is passed.
+
+### Status
+
+`Status` is stateful text. While running, it shows the running marker from the
+footer style. It can finish in one of three terminal states:
+
+```python
+status.finish_as_success()
+status.finish_as_failure()
+status.finish_as_interrupted()
+```
+
+The first finish call closes the widget. Later updates or finish calls raise
+`RuntimeError` instead of being ignored.
+
+### Progress
+
+`Progress` represents work with a known total.
+
+```python
+progress = footer.add(Progress(label="Download", total=100, unit="bytes"))
+progress.update(25)
+progress.advance()
+progress.finish_as_success()
+```
+
+Rules:
+
+- `total` must be positive.
+- `Progress.update(current)` requires `0 <= current <= total`.
+- `Progress.advance(amount)` requires a non-negative amount that does not move
+  `current` beyond `total`.
+- Out-of-range values raise `ValueError`; they are not clamped.
+- `finish_as_success()` marks success but does not change `current`.
+- `show_percent=False` by default.
+- `show_eta=True` by default.
+- `show_elapsed=True` by default.
+
+Progress output always shows `current/total`. The `current` value is padded to
+the width of `total`, so ratios stay aligned. `unit` is rendered after the
+ratio. If `show_percent=True`, the percentage only renders `100%` when
+`current == total`.
+
+ETA uses elapsed monotonic time, current progress, and remaining work. Unknown
+ETA renders as `--:--:--`. Known ETA uses one-second granularity and the same
+format as elapsed time: `HH:MM:SS` or `Nd HH:MM:SS`. The ETA block is controlled
+by `EtaStyle` and renders in parentheses by default, for example
+`(℮ 00:00:08)`.
+
+### Group
+
+`Group` visually nests widgets under a stateful status line:
 
 ```python
 from ansi_footer import Footer, Group, Progress
@@ -99,148 +171,167 @@ with Footer(clear_on_exit=False) as footer:
     footer.render()
 ```
 
-`Group.finish_as_all_success()` and `Group.finish_as_any_success()` can derive
-the group state from finished stateful children. Stateless child widgets, such
-as `Text`, are ignored. Running stateful children raise `RuntimeError` because
-the group result is not decided yet. `Group` does not expose manual finish
-methods; use one of these aggregate policies to close it.
+`Group` is visual structure, not task orchestration. The application remains
+responsible for starting, stopping, cancelling, and joining tasks.
 
-Groups use a small structural contract for custom widgets. Any child whose
-`state` attribute is a `StatusState` participates in group finish policy. Any
-still-running stateful child with a callable `eta_seconds() -> float | None`
-also participates in aggregate ETA. Children whose `state` is absent or not a
-`StatusState` are treated as stateless footer-only widgets.
+Use:
 
-Use plain `Group` when the application chooses the aggregate policy at the call
-site and does not need group-level ETA. Use `GroupAll` or `GroupAny` when the
-group itself should carry a fixed aggregate result policy and, when meaningful,
-ETA. `GroupAll` requires an explicit `GroupEtaMode`: use `GroupEtaMode.NONE`
-when aggregate ETA would be misleading, such as serial execution, or
-`GroupEtaMode.PARALLEL` when children run together and the group ETA should be
-the slowest known ETA among still-running stateful children. `GroupAny` has no
-ETA mode; it only has clear semantics for parallel alternatives after the
-application has stopped losing alternatives and marked their widgets terminal,
-usually as interrupted. `GroupAny.finish()` still requires every stateful child
-to be terminal; it then succeeds if any child succeeded. While running, it uses
-the fastest known ETA among still-running stateful children. Both expose
-`finish()` instead of cross-policy finish methods. Children without ETA and
-children that have already reached a terminal state are ignored by aggregate ETA
-calculations. If no stateful children are still running, aggregate ETA is zero.
-A group with running children but no known child ETA renders unknown ETA.
-Aggregate group ETA is rendered in the same right-side timing block as elapsed
-time.
+- `Group` when the application chooses the aggregate finish policy at the call
+  site.
+- `GroupAll` when the group succeeds only if every stateful child succeeds.
+- `GroupAny` when parallel alternatives race and the group succeeds if any
+  stateful child succeeds.
 
-`Footer` uses ANSI scrolling margins (`DECSTBM`) to reserve bottom terminal rows
-while normal output scrolls above it. Microsoft documents this sequence for
-Windows virtual terminal output, including status-bar use cases:
-<https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences#scrolling-margins>.
-On Windows, `Footer` tries to enable virtual terminal processing for the
-selected output stream with `GetConsoleMode` and `SetConsoleMode`, using
-explicit Win32 `ctypes` prototypes for the console API calls. If virtual
-terminal processing cannot be enabled, rendering is disabled for that stream.
+`Group.finish_as_all_success()` and `Group.finish_as_any_success()` derive the
+group state from finished stateful children. `GroupAll.finish()` and
+`GroupAny.finish()` apply their fixed policy.
 
-`Footer.render()` never queries cursor position and never reads from stdin.
-When the footer is first anchored or changes height, it advances the terminal and
-places the normal-output cursor on the last row above the footer. This avoids
-leaving the cursor inside the footer, but it does not preserve the exact startup
+Group policy ignores stateless children such as `Text`. A child participates
+when its `state` attribute is a `StatusState`. A still-running stateful child
+with callable `eta_seconds() -> float | None` also participates in group ETA.
+
+Running stateful children raise `RuntimeError` during group finish because the
+result is not decided yet.
+
+`GroupAll` requires an explicit `GroupEtaMode`:
+
+- `GroupEtaMode.NONE`: aggregate ETA would be misleading.
+- `GroupEtaMode.PARALLEL`: children run together, so group ETA is the slowest
+  known ETA among still-running stateful children.
+
+`GroupAny` has no ETA mode. It only has clear semantics for parallel
+alternatives. While running, it uses the fastest known ETA among still-running
+stateful children. The application should mark losing alternatives terminal,
+usually as interrupted, before finishing the group.
+
+## Terminal Behavior
+
+`Footer` uses ANSI scrolling margins (`DECSTBM`) to reserve bottom terminal
+rows. Microsoft documents this sequence for Windows virtual terminal output,
+including status-bar use cases:
+https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences#scrolling-margins.
+
+On Windows, `Footer` tries to enable virtual terminal processing with
+`GetConsoleMode` and `SetConsoleMode`. If the selected stream cannot support
+ANSI virtual terminal output, rendering is disabled for that stream.
+
+`Footer.render()` never queries cursor position and never reads from stdin. When
+the footer is first anchored or changes height, it advances the terminal and
+places the normal-output cursor on the last row above the footer. This keeps
+ordinary output out of the live area, but it does not preserve the exact startup
 cursor position.
 
-When the output stream is not a TTY, such as stdout redirected to a file or
-pipe, `Footer.render()`, `Footer.clear()`, and `Footer.set_title()` are
-disabled. They do not emit ANSI control sequences or final footer output.
-`Footer.columns` exposes the terminal width observed during the last
-successful render. It is `0` until `render()` observes an interactive terminal,
-and remains `0` when output is disabled because the stream is not a TTY.
-
-If the widget output would leave fewer than two terminal rows for normal output,
-`Footer` renders a one-line warning footer instead. If the terminal is too
-short for two normal-output rows plus that warning, it hides the footer.
-
-`Footer.set_title()` emits the ANSI OSC 2 sequence for the terminal window or
-tab title. Before the first title change, `Footer` also tries the xterm
-title-stack save sequence and tries the matching restore sequence on exit.
-Terminals that do not implement that xterm extension can ignore it.
-
-`Footer` owns visual style. Pass `style=Style(...)` to the footer to control
-symbols used by all built-in widgets: status markers, progress bar cells, group
-tree prefixes, ETA decoration, and ellipsis. Use `ASCIIStyle()` when the
-terminal font does not render Unicode symbols reliably. Widgets keep task data
-and state; they do not receive style directly.
-
-`DarkStyle()` and `LightStyle()` keep the default Unicode symbols and add
-xterm-256 foreground colors to state markers. Both presets use an 8-bit palette:
-blue for running, green for success, red for failure, yellow for interruption,
-and gray for secondary text. The secondary color is used for group tree
-prefixes, pending progress bar cells, and ellipses. `Style()` stays
-unformatted, and `ASCIIStyle()` stays uncolored and ASCII-only.
-
-Use `has_dark_background(fallback=True, timeout=2)` when a program wants to
-choose between `DarkStyle()` and `LightStyle()` at startup. It sends an OSC 11
-terminal background-color query and briefly reads from terminal input. This is
-an explicit opt-in probe, not part of `Footer` rendering. Call it before
-creating `Footer`, before starting worker threads, and before any `input()`
-prompt or other stdin reader can run. Do not call it while another thread or
-prompt may read from stdin. If the terminal is not interactive, does not answer
-before the timeout, or returns an unsupported response, the function returns
-`fallback`.
-
-```python
-# Good: startup, before Footer, workers, or input prompts.
-style = DarkStyle() if has_dark_background(fallback=True) else LightStyle()
-
-# Bad: another stdin reader may consume the terminal response.
-name = input("Name: ")
-style = DarkStyle() if has_dark_background() else LightStyle()
-```
-
-The examples use `--style auto` by default. Their `main()` functions call
-`has_dark_background()` explicitly and pick `DarkStyle()` or `LightStyle()`.
-Pass `--style default` for uncolored Unicode, or `--style ascii` for ASCII-only
+When the stream is not a TTY, `Footer.render()`, `Footer.clear()`, and
+`Footer.set_title()` do nothing. They do not emit ANSI sequences or final footer
 output.
 
+`Footer.columns` exposes the terminal width observed during the last successful
+render. It is `0` before the first successful render and remains `0` when output
+is disabled because the stream is not a TTY.
+
+If widget output would leave fewer than two terminal rows for normal output,
+`Footer` renders a one-line warning footer. If the terminal is too short for two
+normal-output rows plus that warning, it hides the footer.
+
+`Footer.set_title()` emits ANSI OSC 2 for the terminal window or tab title.
+Before the first title change, `Footer` also tries the xterm title-stack save
+sequence and tries the matching restore sequence on exit. Terminals that do not
+support that xterm extension can ignore it.
+
+## Threading And Output
+
+Built-in widgets guard their state with locks. `update()`, `advance()`, and
+`view()` can be called from different threads.
+
+`Footer` is a terminal writer, not a scheduler. Call `render()`, `clear()`,
+`finish()`, and `set_title()` from one coordinator thread, or guard those calls
+with an application lock.
+
+The library does not serialize application `print()` calls. The thread-pool
+example uses a shared lock to keep worker prints and `Footer.render()` from
+interleaving.
+
+Task functions should not depend on concrete widgets when a callback is enough.
+The examples pass neutral callbacks such as `on_progress()` and `log(message)`
+into task functions, then map return values or exceptions to widget states in a
+small adapter.
+
+## Styles
+
+`Footer` owns visual style. Pass `style=Style(...)` to the footer to control
+symbols and formatting for all built-in widgets.
+
+Built-in presets:
+
+- `Style()`: Unicode symbols without ANSI formatting.
+- `DEFAULT_STYLE`: default unformatted Unicode style instance.
+- `ASCIIStyle()`: ASCII-only and uncolored.
+- `DarkStyle()`: Unicode symbols with xterm-256 foreground colors for dark
+  backgrounds.
+- `LightStyle()`: Unicode symbols with xterm-256 foreground colors for light
+  backgrounds.
+
+The colored presets use blue for running, green for success, red for failure,
+yellow for interruption, and gray for secondary text. Secondary text is used for
+group tree prefixes, pending progress cells, ETA decoration, and ellipses.
+
 Stateful widgets use an animated one-cell braille marker while running:
-`⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧`. The marker becomes static when the widget finishes:
-`✓` for success, `✗` for failure, and `!` for interruption.
+`⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧`. Terminal states use `✓` for success, `✗` for failure,
+and `!` for interruption.
 
-`Progress` uses the progress spans embedded in the footer style. The default
-`Style` uses `━` for completed cells, `╸` for the head, and `─` for pending
-cells. `ASCIIStyle` uses ASCII-only progress spans without ANSI formatting.
-Custom `Style` instances can supply a custom `ProgressStyle` with filled, head,
-empty, open, and close spans. Progress output shows `current/total` by default;
-`Progress.update(current)` requires `0 <= current <= total`, and
-`Progress.advance(amount)` requires a non-negative amount that does not move the
-current value beyond `total`. Out-of-range progress values raise `ValueError`
-instead of being clamped. Pass `unit="bytes"` to append a unit after the ratio,
-and `show_percent=True` to also show the whole completed percentage. Percentage
-output only renders `100%` when `current == total`. Determinate progress bars
-also show ETA by default; pass `show_eta=False` to hide it. ETA is estimated
-from elapsed monotonic time, current progress, and remaining work. When a widget
-finishes, elapsed time freezes and ETA keeps the last value derived from that
-frozen elapsed time and current progress. Unknown estimates render as
-`--:--:--`; known estimates use one-second granularity and the same format as
-elapsed time: `HH:MM:SS` or `Nd HH:MM:SS`. The ETA block is controlled by
-`EtaStyle` and is rendered in parentheses by default, such as `(℮ 00:00:08)`.
+The default progress style uses `━` for completed cells, `╸` for the head, and
+`─` for pending cells. `ProgressStyle.head` is always the last completed cell
+while progress is between zero and total. For example, 5/10 over 10 cells
+renders four filled cells, one head cell, and five empty cells.
 
-Built-in widgets show elapsed execution time by default. The timer is rendered
-on the right as `HH:MM:SS`; after 24 hours it becomes `Nd HH:MM:SS`, for
-example `2d 03:04:05`. `Text` keeps counting while it exists. Stateful widgets
-such as `Status`, `Progress`, and `Group` freeze their elapsed timer when they
-finish. Pass `show_elapsed=False` to hide the timer for any built-in widget.
+Use `with_format()` on `StatusStyle`, `ProgressStyle`, `TreeStyle`, or
+`EtaStyle` to derive a formatted copy without changing raw text or visible
+width.
 
-Widget text, status text, progress labels, and progress units are treated as
-trusted terminal content. The built-in widgets do not sanitize ANSI or other
-control sequences, so callers can intentionally use terminal styling such as
-color or bold text. Callers are responsible for keeping built-in widget content
-compatible with the footer: newline, carriage return, cursor movement, BEL, and
-similar control characters can break the one-widget-line layout.
+## Dark Or Light Background Detection
 
-`Text`, `Status`, `Group`, and `Progress` accept plain text for their caller
-content. Plain text uses `len(text)` as its visible terminal width, which is
-correct for unformatted single-cell text. Pass a `Span` instead when the content
-includes ANSI styling, CJK characters, emoji, combining characters, or anything
-else whose visible terminal width differs from Python string length.
+Use `has_dark_background(fallback=True, timeout=2)` only as an explicit startup
+probe. It sends an OSC 11 terminal background-color query and briefly reads from
+terminal input.
+
+Call it before creating `Footer`, before starting worker threads, and before
+any `input()` prompt or other stdin reader can run. Do not call it while another
+thread or prompt may read from stdin.
+
+If the terminal is not interactive, does not answer before the timeout, or
+returns an unsupported response, the function returns `fallback`.
 
 ```python
+from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background
+
+style = DarkStyle() if has_dark_background(fallback=True) else LightStyle()
+
+with Footer(style=style) as footer:
+    ...
+```
+
+The examples use `--style auto` by default and call
+`has_dark_background()` explicitly. Pass `--style default` for uncolored
+Unicode, or `--style ascii` for ASCII-only output.
+
+## Text Width And ANSI Content
+
+Widget text, status text, progress labels, and progress units are trusted
+terminal content. Built-in widgets do not sanitize ANSI or other control
+sequences, so callers can intentionally use terminal styling.
+
+Callers are responsible for keeping widget content compatible with the footer.
+Newlines, carriage returns, cursor movement, BEL, and similar control
+characters can break the one-widget-line layout.
+
+Plain strings use `len(text)` as visible terminal width. That is correct for
+unformatted single-cell text. Use `Span` when content includes ANSI styling,
+CJK characters, emoji, combining characters, or anything whose visible terminal
+width differs from Python string length.
+
+```python
+from ansi_footer import Progress, Span
+
 Progress(
     label=Span("Download", prefix="\033[1m", suffix="\033[0m"),
     total=100,
@@ -248,68 +339,22 @@ Progress(
 )
 ```
 
-`Span.width` is a layout hint, not a sanitizer or ANSI parser. Callers that use
-advanced terminal content are responsible for keeping that content sensible if it
-may be truncated. Built-in style ANSI is protected by `Span`-based fitting. For
-plain caller strings with embedded ANSI, the library still cannot parse and
-protect escape sequences; use `Span(prefix=..., suffix=...)` instead. `Text`,
-`Status`, and `Group` also keep `width=` as a convenience for plain strings with
-non-default visible width.
+`Span.width` is a layout hint. It is not a sanitizer and it is not a full ANSI
+parser. Use `Span(prefix=..., suffix=...)` instead of embedding ANSI sequences
+inside plain strings when content may be truncated.
 
-Style symbols are `Span` objects. A span stores the raw text, optional ANSI
-prefix/suffix, and an optional visible width. `Span.width == 0` means "use the
-span text length", or the container width when the container requires uniform
-width. `StatusStyle.width` and `TreeStyle.width` are the source of truth for
-their marker or prefix width. Their child spans must either all leave
+Style symbols are also `Span` objects. `StatusStyle.width` and `TreeStyle.width`
+are the source of truth for marker or prefix width. Their child spans must leave
 `Span.width` at `0`, or all explicitly repeat the same container width. This
-catches accidental mixed hardcoded widths without trying to infer real terminal
-glyph width. `ProgressStyle.filled`, `head`, and `empty` must have visible width
-`1`; `open` and `close` must have visible width `0` or `1`. These invariants are
-validated when the style is built. Put ANSI color, bold, or dim sequences in
-`Span` prefix and suffix instead of embedding them in span text.
+catches mixed hardcoded widths without trying to infer real terminal glyph
+width.
 
-`ProgressStyle.head` is always the last completed cell while progress is between
-zero and total; partial cells count as completed. For example, 5/10 over 10
-cells renders four `filled` cells, one `head` cell, and five `empty` cells.
+`ProgressStyle.filled`, `head`, and `empty` must have visible width `1`.
+`ProgressStyle.open` and `close` must have visible width `0` or `1`.
 
-`Status` and `Progress` decorate non-empty labels with the animated running
-marker while running, `✓ Download` on success, `✗ Download` on failure, and
-`! Download` on interruption. They expose explicit terminal methods:
-`finish_as_success()`, `finish_as_failure()`, and `finish_as_interrupted()`.
-Stateful widgets expose their current `StatusState` through the `state`
-property. Progress state and value are separate: `finish_as_success()` marks
-success but does not move `current`. The first finish call closes the widget
-state. Later text updates, progress updates, advances, or finish calls raise
-`RuntimeError`.
+## Package Shape
 
-Use `with_format()` on `StatusStyle`, `ProgressStyle`, `TreeStyle`, or
-`EtaStyle` to derive a formatted copy without changing raw span text or visible
-width. `Style.ellipsis` is also a `Span`, so color presets can format
-truncation markers without changing layout.
-
-`Footer.finish()` only closes the terminal representation. It clears the live
-area or writes the current widget output as normal terminal output when
-`clear_on_exit=False`, then restores terminal metadata such as the window title.
-It does not change widget state.
-Widget updates happen directly on each widget, which lets worker threads update
-their own progress bars while a main loop calls `Footer.render()`.
-
-The built-in widgets guard their state with locks so `update()`, `advance()`,
-and `view()` can be called from different threads. Normal `print()` output still
-works without routing output through `Footer`, including in the examples. The
-`Footer` object itself is a terminal writer, not a thread-safe scheduler: call
-`render()`, `clear()`, `finish()`, and `set_title()` from one coordinator thread,
-or guard those calls with the same application lock used around worker output.
-The library does not serialize application `print()` calls. For strict ordering
-between worker output and live rendering, callers can still add their own lock or
-queue, but this is not required by the `ansi-footer` API. The full
-[thread-pool example](examples/thread_pool.py) shows workers updating their own
-progress bars while the main thread renders, and uses a shared lock to keep
-worker prints and `Footer.render()` from interleaving.
-
-## Expected Python Shape
-
-The package uses the standard `src/` layout:
+The project uses the standard `src/` layout:
 
 ```text
 src/
@@ -319,29 +364,24 @@ src/
 The import package name is `ansi_footer`. The distribution name is
 `ansi-footer`.
 
-The core should keep terminal effects at the boundary. Widget update and view
-logic should be testable as ordinary Python functions that return plain render
-data or strings before the status-bar shell writes ANSI sequences.
-
 ## Installation
 
 Use these commands when consuming a tagged release. This repository is private,
 so the calling environment must already be authenticated for GitHub access.
 
-Install a tagged release from Git over HTTPS:
+Install from a tag over HTTPS:
 
 ```console
 python -m pip install "ansi-footer @ git+https://github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
 ```
 
-For private GitHub repositories, SSH is often the least surprising Git-based
-install because no token appears in project files:
+For private GitHub repositories, SSH avoids storing a token in project files:
 
 ```console
 python -m pip install "ansi-footer @ git+ssh://git@github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
 ```
 
-In another project's `pyproject.toml`, that can be written as:
+In another project's `pyproject.toml`:
 
 ```toml
 dependencies = [
@@ -378,9 +418,8 @@ printf ".dev/\n" >> .gitignore
 python -m pip install -e .dev/py_ansi_footer
 ```
 
-Then edit `.dev/py_ansi_footer` while working from project `A` in the same
-editor or Codex session. The editable install makes changes available
-immediately to project `A`.
+Then edit `.dev/py_ansi_footer` from the same editor or Codex session. The
+editable install makes changes available immediately to project `A`.
 
 Check which checkout is being imported:
 
@@ -402,7 +441,7 @@ stable, tag an `ansi-footer` release and move project `A` back to a tagged
 dependency.
 
 If you prefer not to clone the repository twice, use a Git worktree from the
-main `py_ansi_footer` checkout:
+main checkout:
 
 ```console
 mkdir -p ~/Documents/project_A/.dev
@@ -420,8 +459,7 @@ branch in two worktrees at once.
 
 ## Development
 
-Use this section when working directly in this repository checkout. Create a
-virtual environment and install development dependencies:
+Create a virtual environment and install development dependencies:
 
 ```console
 python -m venv .venv
@@ -430,10 +468,10 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
-Runtime dependencies live in `project.dependencies`. Development-only tools
-live in the `dev` optional dependency group in `pyproject.toml`.
+Runtime dependencies live in `project.dependencies`. Development tools live in
+the `dev` optional dependency group in [pyproject.toml](pyproject.toml).
 
-Run the repeatable checks:
+Run checks:
 
 ```console
 python -m ruff format --check src tests examples scripts
@@ -474,16 +512,17 @@ python scripts/check_release_version.py vX.Y.Z --check-installed
 
 ## Release
 
-Before releasing, update `__version__` in
-[src/ansi_footer/\_\_init\_\_.py](src/ansi_footer/__init__.py), run the checks,
-validate that the intended tag matches the package version, commit the version
-change, and create a semantic version tag:
+Before releasing:
+
+1. Update `__version__` in
+   [src/ansi_footer/\_\_init\_\_.py](src/ansi_footer/__init__.py).
+2. Run the checks.
+3. Validate that the intended tag matches the package version.
+4. Commit the version change.
+5. Create and push a semantic version tag.
 
 ```console
 python scripts/check_release_version.py vX.Y.Z --check-installed
-```
-
-```console
 git tag vX.Y.Z
 git push origin main
 git push origin vX.Y.Z
