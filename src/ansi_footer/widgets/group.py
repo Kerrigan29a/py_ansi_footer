@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 from enum import Enum, auto
 from numbers import Real
 from threading import RLock

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 import re
 
 _RGB_PATTERN = re.compile(r"^rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)$")

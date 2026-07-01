@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 from unittest import TestCase
 
 from ansi_footer._color import is_dark_color, parse_color

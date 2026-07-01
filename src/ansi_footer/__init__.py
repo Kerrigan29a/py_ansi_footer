@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 """ANSI terminal live regions and progress widgets."""
 
 __version__ = "0.1.0"

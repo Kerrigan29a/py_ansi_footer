@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
+
 def require_int(value: object, name: str) -> int:
     if type(value) is not int:
         raise TypeError(f"{name} must be an int")

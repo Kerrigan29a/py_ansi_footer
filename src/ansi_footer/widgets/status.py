@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 from ansi_footer.span import Span
 from ansi_footer.style import Style
 from ansi_footer.widgets._state import Stateful, StatusState

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 from typing import Any, TextIO
 
 _ENABLE_PROCESSED_OUTPUT = 0x0001

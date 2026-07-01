@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Self

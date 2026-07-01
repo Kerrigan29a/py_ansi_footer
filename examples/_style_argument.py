@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
 # Why: examples should let users choose the footer style without duplicating
 # command-line parsing in every file.
 # What: this module parses a small --style flag and maps explicit style names to
