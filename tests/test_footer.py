@@ -1,0 +1,705 @@
+import os
+import sys
+from collections.abc import Callable
+from io import StringIO
+from types import ModuleType
+from typing import Any
+from unittest import TestCase
+from unittest.mock import patch
+
+from ansi_footer import DEFAULT_STYLE, Footer, StatusStyle, Style, Span
+from ansi_footer.widgets import Status
+
+
+class LinesWidget:
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    def update(self, message: object) -> None:
+        if isinstance(message, list):
+            self.lines = [str(line) for line in message]
+
+    def view(self, columns: int, style: Style) -> list[str]:
+        return self.lines
+
+
+class SpyColumnsWidget:
+    def __init__(self) -> None:
+        self.columns: list[int] = []
+
+    def view(self, columns: int, style: Style) -> list[str]:
+        self.columns.append(columns)
+        return ["Running"]
+
+
+class TerminalStringIO(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+class FilenoStringIO(StringIO):
+    def __init__(self, fileno: int) -> None:
+        super().__init__()
+        self._fileno = fileno
+
+    def fileno(self) -> int:
+        return self._fileno
+
+    def isatty(self) -> bool:
+        return False
+
+
+class FakeWinFunction:
+    def __init__(self, callback: Callable[..., bool]) -> None:
+        self.argtypes: tuple[object, ...] | None = None
+        self.restype: object | None = None
+        self._callback = callback
+        self.calls: list[tuple[object, ...]] = []
+
+    def __call__(self, *args: object) -> bool:
+        self.calls.append(args)
+        return self._callback(*args)
+
+
+class FakeKernel32:
+    def __init__(
+        self,
+        *,
+        mode: int,
+        get_console_mode_result: bool = True,
+        set_console_mode_result: bool = True,
+    ) -> None:
+        self.mode = mode
+        self.get_console_mode_result = get_console_mode_result
+        self.set_console_mode_result = set_console_mode_result
+        self.set_modes: list[tuple[int, int]] = []
+        self.GetConsoleMode = FakeWinFunction(self._get_console_mode)
+        self.SetConsoleMode = FakeWinFunction(self._set_console_mode)
+
+    def _get_console_mode(self, handle: int, mode: Any) -> bool:
+        if hasattr(mode, "value"):
+            mode.value = self.mode
+        return self.get_console_mode_result
+
+    def _set_console_mode(self, handle: int, mode: int) -> bool:
+        self.set_modes.append((handle, mode))
+        return self.set_console_mode_result
+
+
+class FakeCtypes(ModuleType):
+    class c_uint32:
+        def __init__(self) -> None:
+            self.value = 0
+
+    class wintypes:
+        HANDLE = object()
+        LPDWORD = object()
+        DWORD = object()
+        BOOL = object()
+
+    def __init__(self, kernel32: FakeKernel32) -> None:
+        super().__init__("ctypes")
+        self._kernel32 = kernel32
+
+    def WinDLL(self, name: str, *, use_last_error: bool) -> FakeKernel32:
+        return self._kernel32
+
+    def byref(self, value: object) -> object:
+        return value
+
+
+class FakeMsvcrt(ModuleType):
+    def __init__(self, handle: int) -> None:
+        super().__init__("msvcrt")
+        self._handle = handle
+
+    def get_osfhandle(self, fileno: int) -> int:
+        return self._handle
+
+
+class FooterTests(TestCase):
+    def setUp(self) -> None:
+        term_patch = patch.dict(
+            os.environ,
+            {"COLUMNS": "0", "LINES": "0", "TERM": "xterm"},
+        )
+        platform_patch = patch("ansi_footer.footer.sys.platform", "linux")
+        term_patch.start()
+        platform_patch.start()
+        self.addCleanup(term_patch.stop)
+        self.addCleanup(platform_patch.stop)
+
+    def test_render_reserves_bottom_terminal_lines(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue(), "\n\n\033[1;4r\033[5;1H\r\033[2K⠋ Ready\033[4;1H"
+        )
+        self.assertEqual(footer.columns, 80)
+
+    def test_render_draws_widgets_in_added_order_from_top_to_bottom(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Status", show_elapsed=False))
+        footer.add(Status("Progress", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\n\n\n"
+            "\033[1;3r"
+            "\033[4;1H\r\033[2K⠋ Status"
+            "\033[5;1H\r\033[2K⠋ Progress"
+            "\033[3;1H",
+        )
+
+    def test_render_passes_display_style_to_widgets(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(
+            stream=stream,
+            clear_on_exit=False,
+            style=Style(
+                status=StatusStyle(
+                    running=(Span("~"),),
+                    success=Span("+"),
+                    failure=Span("x"),
+                    interrupted=Span("!"),
+                    width=1,
+                )
+            ),
+        )
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertIn("~ Ready", stream.getvalue())
+
+    def test_render_uses_minimal_footer_when_full_footer_would_leave_too_little_output(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["One", "Two", "Three", "Four"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\n\n"
+            "\033[1;4r"
+            "\033[5;1H\r\033[2KLive footer cannot be shown; enlarge terminal"
+            "\033[4;1H",
+        )
+
+    def test_render_hides_footer_when_terminal_cannot_keep_output_space(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "2"}):
+            footer.render()
+
+        self.assertEqual(stream.getvalue(), "")
+        self.assertEqual(footer.columns, 80)
+
+    def test_render_is_disabled_when_stream_is_not_a_terminal(self) -> None:
+        stream = StringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(stream.getvalue(), "")
+        self.assertEqual(footer.columns, 0)
+
+    def test_render_is_disabled_when_term_is_dumb(self) -> None:
+        stream = TerminalStringIO()
+
+        with (
+            patch.dict(os.environ, {"TERM": "dumb"}),
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_terminal_detection_prefers_os_isatty_for_file_descriptors(self) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", return_value=os.terminal_size((80, 5))),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertNotEqual(stream.getvalue(), "")
+        self.assertEqual(footer.columns, 80)
+
+    def test_render_uses_terminal_size_from_stream_file_descriptor(self) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", return_value=os.terminal_size((100, 5))),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(footer.columns, 100)
+
+    def test_render_prefers_terminal_size_environment_over_stream_size(self) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", return_value=os.terminal_size((100, 10))),
+            patch.dict(os.environ, {"COLUMNS": "90", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(footer.columns, 90)
+
+    def test_render_uses_stream_size_for_missing_environment_dimension(self) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", return_value=os.terminal_size((100, 5))),
+            patch.dict(os.environ, {"COLUMNS": "90", "LINES": "0"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(footer.columns, 90)
+        self.assertIn("\033[5;1H", stream.getvalue())
+
+    def test_render_uses_fixed_fallback_when_stream_file_descriptor_size_fails(
+        self,
+    ) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", side_effect=OSError),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(footer.columns, 80)
+
+    def test_render_propagates_broken_environment_lookup(self) -> None:
+        stream = TerminalStringIO()
+
+        with patch("os.environ.get", side_effect=RuntimeError("broken env")):
+            with self.assertRaisesRegex(RuntimeError, "broken env"):
+                Footer(stream=stream, clear_on_exit=False)
+
+    def test_windows_render_enables_virtual_terminal_processing(self) -> None:
+        stream = FilenoStringIO(123)
+        kernel32 = FakeKernel32(mode=0)
+        fake_ctypes = FakeCtypes(kernel32)
+
+        with (
+            patch("ansi_footer.footer.sys.platform", "win32"),
+            patch.dict(
+                sys.modules,
+                {
+                    "ctypes": fake_ctypes,
+                    "msvcrt": FakeMsvcrt(handle=456),
+                },
+            ),
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertNotEqual(stream.getvalue(), "")
+        self.assertEqual(kernel32.set_modes, [(456, 0x0001 | 0x0004)])
+        self.assertEqual(
+            kernel32.GetConsoleMode.argtypes,
+            (fake_ctypes.wintypes.HANDLE, fake_ctypes.wintypes.LPDWORD),
+        )
+        self.assertIs(kernel32.GetConsoleMode.restype, fake_ctypes.wintypes.BOOL)
+        self.assertEqual(
+            kernel32.SetConsoleMode.argtypes,
+            (fake_ctypes.wintypes.HANDLE, fake_ctypes.wintypes.DWORD),
+        )
+        self.assertIs(kernel32.SetConsoleMode.restype, fake_ctypes.wintypes.BOOL)
+
+    def test_windows_render_uses_existing_virtual_terminal_processing(self) -> None:
+        stream = FilenoStringIO(123)
+        kernel32 = FakeKernel32(mode=0x0001 | 0x0004)
+
+        with (
+            patch("ansi_footer.footer.sys.platform", "win32"),
+            patch.dict(
+                sys.modules,
+                {
+                    "ctypes": FakeCtypes(kernel32),
+                    "msvcrt": FakeMsvcrt(handle=456),
+                },
+            ),
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertNotEqual(stream.getvalue(), "")
+        self.assertEqual(kernel32.set_modes, [])
+
+    def test_windows_render_is_disabled_when_console_mode_cannot_be_read(
+        self,
+    ) -> None:
+        stream = FilenoStringIO(123)
+        kernel32 = FakeKernel32(mode=0, get_console_mode_result=False)
+
+        with (
+            patch("ansi_footer.footer.sys.platform", "win32"),
+            patch.dict(
+                sys.modules,
+                {
+                    "ctypes": FakeCtypes(kernel32),
+                    "msvcrt": FakeMsvcrt(handle=456),
+                },
+            ),
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(stream.getvalue(), "")
+        self.assertEqual(kernel32.set_modes, [])
+
+    def test_windows_render_is_disabled_when_virtual_terminal_cannot_be_enabled(
+        self,
+    ) -> None:
+        stream = FilenoStringIO(123)
+        kernel32 = FakeKernel32(mode=0, set_console_mode_result=False)
+
+        with (
+            patch("ansi_footer.footer.sys.platform", "win32"),
+            patch.dict(
+                sys.modules,
+                {
+                    "ctypes": FakeCtypes(kernel32),
+                    "msvcrt": FakeMsvcrt(handle=456),
+                },
+            ),
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            footer.add(Status("Ready", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(stream.getvalue(), "")
+        self.assertEqual(kernel32.set_modes, [(456, 0x0001 | 0x0004)])
+
+    def test_title_is_disabled_when_stream_is_not_a_terminal(self) -> None:
+        stream = StringIO()
+
+        with Footer(stream=stream) as footer:
+            footer.set_title("Running")
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_finish_is_silent_for_non_terminal_stream_when_clearing(self) -> None:
+        stream = StringIO()
+        footer = Footer(stream=stream)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        footer.render()
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_finish_does_not_write_final_output_for_non_terminal_stream(self) -> None:
+        stream = StringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Done"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.finish()
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_render_anchors_footer_conservatively_when_height_changes(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Status", show_elapsed=False))
+        footer.add(Status("Progress", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\n\n\n"
+            "\033[1;3r"
+            "\033[4;1H\r\033[2K⠋ Status"
+            "\033[5;1H\r\033[2K⠋ Progress"
+            "\033[3;1H",
+        )
+
+    def test_render_anchors_only_when_height_changes(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.render()
+
+        self.assertEqual(stream.getvalue().count("\n"), 2)
+
+    def test_render_clears_old_extra_lines_when_height_shrinks(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["One", "Two"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+        widget.lines = ["Only"]
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertTrue(
+            stream.getvalue().endswith(
+                "\n\n"
+                "\033[r"
+                "\033[4;1H\r\033[2K"
+                "\033[5;1H\r\033[2K"
+                "\033[1;4r"
+                "\033[5;1H\r\033[2KOnly"
+                "\033[4;1H"
+            )
+        )
+
+    def test_clear_preserves_normal_output_cursor(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.clear()
+
+        self.assertTrue(
+            stream.getvalue().endswith("\0337\033[r\033[5;1H\r\033[2K\033[r\0338")
+        )
+
+    def test_clear_handles_terminal_shrinking_below_previous_footer_height(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["One", "Two", "Three", "Four"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "6"}):
+            footer.render()
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "3"}):
+            footer.clear()
+
+        self.assertNotIn("\033[0;1H", stream.getvalue())
+        self.assertTrue(
+            stream.getvalue().endswith(
+                "\0337"
+                "\033[r"
+                "\033[1;1H\r\033[2K"
+                "\033[2;1H\r\033[2K"
+                "\033[3;1H\r\033[2K"
+                "\033[r"
+                "\0338"
+            )
+        )
+
+    def test_title_can_be_set_without_occupying_footer_lines(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.set_title("Value 3")
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Value 3\007"
+            "\n\n"
+            "\033[1;4r"
+            "\033[5;1H\r\033[2K⠋ Ready"
+            "\033[4;1H",
+        )
+
+    def test_exit_does_not_finish_widgets_before_clearing(self) -> None:
+        stream = TerminalStringIO()
+
+        with Footer(stream=stream) as footer:
+            status = footer.add(Status("Running", show_elapsed=False))
+            footer.render()
+
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠙ Running"])
+        self.assertTrue(stream.getvalue().endswith("\033[r\0338"))
+
+    def test_exit_keeps_explicit_widget_state(self) -> None:
+        stream = TerminalStringIO()
+
+        with Footer(stream=stream) as footer:
+            status = footer.add(Status("Running", show_elapsed=False))
+            status.finish_as_success()
+
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["✓ Running"])
+
+    def test_title_restore_is_attempted_on_exit(self) -> None:
+        stream = TerminalStringIO()
+
+        with Footer(stream=stream) as footer:
+            footer.set_title("Running")
+
+        self.assertEqual(stream.getvalue(), "\033[22;2t\033]2;Running\007\033[23;2t")
+
+    def test_finish_restores_title_when_cleanup_fails(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+
+        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+            with self.assertRaises(RuntimeError):
+                footer.finish()
+
+        self.assertTrue(stream.getvalue().endswith("\033[23;2t"))
+
+    def test_finish_can_retry_after_cleanup_fails(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.add(Status("Ready", show_elapsed=False))
+
+        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+            with self.assertRaises(RuntimeError):
+                footer.finish()
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.finish()
+
+        self.assertTrue(stream.getvalue().endswith("\033[r\0338"))
+
+    def test_finish_is_idempotent_after_successful_cleanup(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+
+        footer.finish()
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_add_after_finish_raises_runtime_error(self) -> None:
+        footer = Footer(stream=TerminalStringIO())
+
+        footer.finish()
+
+        with self.assertRaises(RuntimeError):
+            footer.add(Status("Ready", show_elapsed=False))
+
+    def test_render_after_finish_raises_runtime_error(self) -> None:
+        footer = Footer(stream=TerminalStringIO())
+
+        footer.finish()
+
+        with self.assertRaises(RuntimeError):
+            footer.render()
+
+    def test_set_title_after_finish_raises_runtime_error(self) -> None:
+        footer = Footer(stream=TerminalStringIO())
+
+        footer.finish()
+
+        with self.assertRaises(RuntimeError):
+            footer.set_title("Running")
+
+    def test_clear_after_finish_is_noop(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+
+        footer.finish()
+        footer.clear()
+
+        self.assertEqual(stream.getvalue(), "")
+
+    def test_exit_writes_current_widgets_as_normal_output_when_not_clearing(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+            Footer(stream=stream, clear_on_exit=False) as footer,
+        ):
+            footer.add(Status("Running", show_elapsed=False))
+            footer.render()
+
+        self.assertTrue(
+            stream.getvalue().endswith(
+                "\0337\033[r\033[5;1H\r\033[2K\033[r\0338\n⠙ Running\n"
+            )
+        )
+
+    def test_finish_writes_current_output_as_normal_output(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.finish()
+
+        self.assertEqual(stream.getvalue(), "\nRunning\n")
+
+    def test_finish_uses_terminal_size_from_stream_file_descriptor(self) -> None:
+        stream = FilenoStringIO(123)
+
+        with (
+            patch("os.isatty", return_value=True),
+            patch("os.get_terminal_size", return_value=os.terminal_size((100, 5))),
+        ):
+            footer = Footer(stream=stream, clear_on_exit=False)
+            widget = footer.add(SpyColumnsWidget())
+            footer.finish()
+
+        self.assertEqual(widget.columns, [100])
+
+    def test_finish_respects_clear_on_exit(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+        widget = footer.add(LinesWidget(["Running"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.finish()
+
+        self.assertEqual(widget.view(80, DEFAULT_STYLE), ["Running"])
+        self.assertTrue(stream.getvalue().endswith("\033[r\0338"))
+        self.assertFalse(stream.getvalue().endswith("\nRunning\n"))

@@ -3,11 +3,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "py-progress"
+name = "ansi-footer"
 version = "0.1.0"
 description = "ANSI terminal status bars and progress widgets for Python"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
@@ -18,10 +18,10 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/py_progress"]
+packages = ["src/ansi_footer"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 88
 preview = false
 
@@ -34,11 +34,11 @@ indent-style = "space"
 line-ending = "auto"
 
 [tool.ty.environment]
-python-version = "3.11"
+python-version = "3.12"
 root = ["."]
 
 [tool.ty.src]
-include = ["src/py_progress", "tests"]
+include = ["src/ansi_footer", "tests"]
 
 [tool.ty.analysis]
 respect-type-ignore-comments = false
@@ -55,8 +55,9 @@ possibly-missing-import = "warn"
 possibly-unresolved-reference = "warn"
 
 [tool.mypy]
-python_version = "3.11"
-files = ["src/py_progress"]
+python_version = "3.12"
+files = ["src/ansi_footer"]
+mypy_path = "src"
 pretty = true
 show_error_codes = true
 show_error_code_links = true

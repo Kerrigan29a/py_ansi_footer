@@ -1,0 +1,18 @@
+def require_int(value: object, name: str) -> int:
+    if type(value) is not int:
+        raise TypeError(f"{name} must be an int")
+    return value
+
+
+def require_positive_int(value: object, name: str) -> int:
+    value = require_int(value, name)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+def require_non_negative_int(value: object, name: str) -> int:
+    value = require_int(value, name)
+    if value < 0:
+        raise ValueError(f"{name} must be non-negative")
+    return value

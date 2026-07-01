@@ -1,0 +1,272 @@
+import os
+import sys
+from types import TracebackType
+from typing import Protocol, Self, TextIO, TypeVar
+
+from ansi_footer.ansi import (
+    clear_line,
+    cursor_to,
+    reset_scroll_region,
+    restore_window_title,
+    restore_cursor,
+    save_cursor,
+    save_window_title,
+    scroll_region,
+    window_title,
+)
+from ansi_footer.span import Span, fit_spans
+from ansi_footer.style import DEFAULT_STYLE, Style
+from ansi_footer._windows_console import enable_windows_virtual_terminal
+
+_MIN_NORMAL_OUTPUT_LINES = 2
+_LIVE_AREA_TOO_TALL_MESSAGE = "Live footer cannot be shown; enlarge terminal"
+_FALLBACK_TERMINAL_SIZE = os.terminal_size((80, 24))
+
+
+class Widget(Protocol):
+    def view(self, columns: int, style: Style) -> list[str]: ...
+
+
+WidgetT = TypeVar("WidgetT", bound=Widget)
+
+
+class Footer:
+    def __init__(
+        self,
+        *,
+        stream: TextIO | None = None,
+        clear_on_exit: bool = True,
+        style: Style = DEFAULT_STYLE,
+    ) -> None:
+        self._stream = stream if stream is not None else sys.stdout
+        self._clear_on_exit = clear_on_exit
+        self._style = style
+        self._widgets: list[Widget] = []
+        self._height = 0
+        self._columns = 0
+        self._finished = False
+        self._title_saved = False
+        self._title_restored = False
+        self._is_terminal = _stream_is_terminal(self._stream)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.finish()
+
+    def add(self, widget: WidgetT) -> WidgetT:
+        self._require_open()
+        self._widgets.append(widget)
+        return widget
+
+    def set_title(self, title: str) -> None:
+        self._require_open()
+        if not self._is_terminal:
+            return
+        if not self._title_saved:
+            self._stream.write(save_window_title())
+            self._title_saved = True
+        self._stream.write(window_title(title))
+        self._stream.flush()
+
+    def render(self) -> None:
+        self._require_open()
+        if not self._is_terminal:
+            return
+
+        terminal_size = _terminal_size(self._stream)
+        self._columns = terminal_size.columns
+        lines = self._view(self._columns)
+        if not lines:
+            self.clear()
+            return
+
+        terminal_height = terminal_size.lines
+        lines = self._fit_footer(lines, terminal_height, self._columns)
+        if not lines:
+            self.clear()
+            return
+
+        footer_height = len(lines)
+
+        normal_bottom = terminal_height - footer_height
+        footer_top = normal_bottom + 1
+        conservative_anchor = self._height != footer_height
+
+        if conservative_anchor:
+            self._stream.write("\n" * (footer_height + 1))
+        else:
+            self._stream.write(save_cursor())
+
+        self._clear_previous_footer(terminal_height)
+        self._stream.write(scroll_region(1, normal_bottom))
+
+        for index, line in enumerate(lines):
+            self._stream.write(cursor_to(footer_top + index))
+            self._stream.write(f"{clear_line()}{line}")
+
+        if conservative_anchor:
+            self._stream.write(cursor_to(normal_bottom))
+        else:
+            self._stream.write(restore_cursor())
+        self._stream.flush()
+        self._height = footer_height
+
+    def clear(self) -> None:
+        if self._finished:
+            return
+        if not self._is_terminal:
+            return
+
+        if self._height == 0:
+            return
+
+        terminal_height = _terminal_size(self._stream).lines
+
+        self._stream.write(save_cursor())
+        self._clear_previous_footer(terminal_height)
+        self._stream.write(reset_scroll_region())
+        self._stream.write(restore_cursor())
+        self._stream.flush()
+        self._height = 0
+
+    def finish(self) -> None:
+        if self._finished:
+            return
+        try:
+            if self._clear_on_exit:
+                self.clear()
+            elif self._is_terminal:
+                self._write_final_output()
+        finally:
+            self._restore_title_if_needed()
+        self._finished = True
+
+    def _clear_previous_footer(self, terminal_height: int) -> None:
+        if self._height == 0:
+            return
+
+        footer_top = max(1, terminal_height - self._height + 1)
+        self._stream.write(reset_scroll_region())
+        for row in range(footer_top, terminal_height + 1):
+            self._stream.write(cursor_to(row))
+            self._stream.write(clear_line())
+
+    @property
+    def columns(self) -> int:
+        """Terminal width observed during the last successful render.
+
+        The value is 0 until `render()` observes an interactive terminal. It
+        stays 0 when output is disabled because the stream is not a TTY.
+        """
+
+        return self._columns
+
+    def _view(self, columns: int) -> list[str]:
+        lines: list[str] = []
+        for widget in self._widgets:
+            lines.extend(widget.view(columns, self._style))
+        return lines
+
+    def _fit_footer(
+        self,
+        lines: list[str],
+        terminal_height: int,
+        columns: int,
+    ) -> list[str]:
+        if terminal_height <= _MIN_NORMAL_OUTPUT_LINES:
+            return []
+
+        max_footer_height = terminal_height - _MIN_NORMAL_OUTPUT_LINES
+        if len(lines) <= max_footer_height:
+            return lines
+        if columns <= 0:
+            return []
+        return [_fit_line(_LIVE_AREA_TOO_TALL_MESSAGE, columns, self._style)]
+
+    def _write_final_output(self) -> None:
+        columns = _terminal_size(self._stream).columns
+        lines = self._view(columns)
+        self.clear()
+        if not lines:
+            return
+        self._stream.write("\n")
+        for line in lines:
+            self._stream.write(f"{line}\n")
+        self._stream.flush()
+
+    def _restore_title_if_needed(self) -> None:
+        if self._title_saved and not self._title_restored:
+            self._stream.write(restore_window_title())
+            self._stream.flush()
+            self._title_restored = True
+
+    def _require_open(self) -> None:
+        if self._finished:
+            raise RuntimeError("finished footer cannot be used")
+
+
+def _fit_line(line: str, columns: int, style: Style) -> str:
+    return fit_spans(
+        [Span(line, width=len(line), truncatable=True)],
+        columns,
+        ellipsis=style.ellipsis,
+    )
+
+
+def _terminal_size(stream: TextIO) -> os.terminal_size:
+    columns = _positive_int_env("COLUMNS")
+    lines = _positive_int_env("LINES")
+
+    if columns and lines:
+        return os.terminal_size((columns, lines))
+
+    try:
+        stream_size = os.get_terminal_size(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        stream_size = _FALLBACK_TERMINAL_SIZE
+
+    return os.terminal_size(
+        (
+            columns or stream_size.columns or _FALLBACK_TERMINAL_SIZE.columns,
+            lines or stream_size.lines or _FALLBACK_TERMINAL_SIZE.lines,
+        )
+    )
+
+
+def _positive_int_env(name: str) -> int:
+    value = os.environ.get(name)
+    if value is None:
+        return 0
+    try:
+        parsed = int(value)
+    except ValueError:
+        return 0
+    if parsed <= 0:
+        return 0
+    return parsed
+
+
+def _stream_is_terminal(stream: TextIO) -> bool:
+    if os.environ.get("TERM") == "dumb":
+        return False
+    if sys.platform == "win32":
+        return enable_windows_virtual_terminal(stream)
+
+    try:
+        return os.isatty(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        return _stream_reports_terminal(stream)
+
+
+def _stream_reports_terminal(stream: TextIO) -> bool:
+    try:
+        return stream.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
