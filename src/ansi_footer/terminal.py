@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from types import ModuleType
+from typing import TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
 
@@ -16,7 +17,13 @@ _MAX_RESPONSE_BYTES = 256
 ###
 
 
-def has_dark_background(fallback: bool = True, timeout: float = 2) -> bool:
+def has_dark_background(
+    fallback: bool = True,
+    timeout: float = 2,
+    *,
+    input_stream: TextIO | None = None,
+    output_stream: TextIO | None = None,
+) -> bool:
     """Return whether the terminal reports a dark background.
 
     The check sends an OSC 11 background-color query and briefly reads from the
@@ -28,15 +35,21 @@ def has_dark_background(fallback: bool = True, timeout: float = 2) -> bool:
     `input()` or similar APIs. Do not call it while another thread or prompt may
     read from stdin.
 
-    If the stream is not interactive, the terminal does not answer in time, or
-    the response cannot be parsed, `fallback` is returned.
+    By default the query reads from `sys.stdin` and writes to `sys.stdout`.
+    Pass the same output stream that Footer will render to when using a
+    different output stream.
+
+    If the input or output stream is not interactive, the terminal does not
+    answer in time, or the response cannot be parsed, `fallback` is returned.
     """
 
     if timeout < 0:
         raise ValueError("timeout must be non-negative")
 
+    input_ = sys.stdin if input_stream is None else input_stream
+    output = sys.stdout if output_stream is None else output_stream
     try:
-        color = _query_background_color(timeout)
+        color = _query_background_color(timeout, input_, output)
     except Exception:
         return fallback
     if color is None:
@@ -44,19 +57,27 @@ def has_dark_background(fallback: bool = True, timeout: float = 2) -> bool:
     return is_dark_color(color)
 
 
-def _query_background_color(timeout: float) -> tuple[int, int, int] | None:
-    response = _read_background_response(timeout)
+def _query_background_color(
+    timeout: float,
+    input_stream: TextIO,
+    output: TextIO,
+) -> tuple[int, int, int] | None:
+    response = _read_background_response(timeout, input_stream, output)
     if response is None:
         return None
     return _parse_background_response(response)
 
 
-def _read_background_response(timeout: float) -> str | None:
-    if not _standard_streams_are_terminals():
+def _read_background_response(
+    timeout: float,
+    input_stream: TextIO,
+    output: TextIO,
+) -> str | None:
+    if not _streams_are_terminals(input_stream, output):
         return None
     if sys.platform == "win32":
-        return _read_windows_response(timeout)
-    return _read_posix_response(timeout)
+        return _read_windows_response(timeout, output)
+    return _read_posix_response(timeout, input_stream, output)
 
 
 def _parse_background_response(response: str) -> tuple[int, int, int] | None:
@@ -76,12 +97,16 @@ def _parse_background_response(response: str) -> tuple[int, int, int] | None:
 ###
 
 
-def _read_posix_response(timeout: float) -> str | None:
+def _read_posix_response(
+    timeout: float,
+    input_stream: TextIO,
+    output: TextIO,
+) -> str | None:
     import termios
     import tty
 
-    input_fd = sys.stdin.fileno()
-    output_fd = sys.stdout.fileno()
+    input_fd = input_stream.fileno()
+    output_fd = output.fileno()
     old_attributes = termios.tcgetattr(input_fd)
     try:
         tty.setraw(input_fd)
@@ -122,7 +147,7 @@ def _read_posix_response_bytes(input_fd: int, timeout: float) -> str:
 ###
 
 
-def _read_windows_response(timeout: float) -> str | None:
+def _read_windows_response(timeout: float, output: TextIO) -> str | None:
     try:
         import importlib
 
@@ -130,8 +155,8 @@ def _read_windows_response(timeout: float) -> str | None:
     except ImportError:
         return None
 
-    sys.stdout.write(_BACKGROUND_QUERY)
-    sys.stdout.flush()
+    output.write(_BACKGROUND_QUERY)
+    output.flush()
     return _read_windows_response_characters(msvcrt, timeout)
 
 
@@ -161,9 +186,9 @@ def _read_windows_response_characters(msvcrt: ModuleType, timeout: float) -> str
 ###
 
 
-def _standard_streams_are_terminals() -> bool:
+def _streams_are_terminals(input_stream: TextIO, output: TextIO) -> bool:
     try:
-        return os.isatty(sys.stdin.fileno()) and os.isatty(sys.stdout.fileno())
+        return os.isatty(input_stream.fileno()) and os.isatty(output.fileno())
     except (AttributeError, OSError, ValueError):
         return False
 

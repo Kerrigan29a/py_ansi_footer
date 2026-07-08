@@ -292,7 +292,9 @@ width.
 
 Use `has_dark_background(fallback=True, timeout=2)` only as an explicit startup
 probe. It sends an OSC 11 terminal background-color query and briefly reads from
-terminal input.
+terminal input. The probe reads from `sys.stdin` and writes to `sys.stdout` by
+default. Pass `input_stream=` or `output_stream=` when using different standard
+streams.
 
 Call it before creating `Footer`, before starting worker threads, and before
 any `input()` prompt or other stdin reader can run. Do not call it while another
@@ -307,6 +309,17 @@ from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background
 style = DarkStyle() if has_dark_background(fallback=True) else LightStyle()
 
 with Footer(style=style) as footer:
+    ...
+```
+
+```python
+import sys
+
+from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background
+
+style = DarkStyle() if has_dark_background(output_stream=sys.stderr) else LightStyle()
+
+with Footer(stream=sys.stderr, style=style) as footer:
     ...
 ```
 
