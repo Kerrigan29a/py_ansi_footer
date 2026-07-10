@@ -302,6 +302,8 @@ thread or prompt may read from stdin.
 
 If the terminal is not interactive, does not answer before the timeout, or
 returns an unsupported response, the function returns `fallback`.
+Pressing Ctrl-C during the probe restores the terminal input mode and raises
+`KeyboardInterrupt`.
 
 ```python
 from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background

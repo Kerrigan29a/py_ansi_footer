@@ -10,6 +10,8 @@ from typing import TextIO
 from ansi_footer._color import is_dark_color, parse_color
 
 _BACKGROUND_QUERY = "\033]11;?\007"
+_CTRL_C_BYTE = b"\x03"
+_CTRL_C_CHARACTER = "\x03"
 _MAX_RESPONSE_BYTES = 256
 
 ################################################################################
@@ -41,6 +43,8 @@ def has_dark_background(
 
     If the input or output stream is not interactive, the terminal does not
     answer in time, or the response cannot be parsed, `fallback` is returned.
+    Pressing Ctrl-C during the probe raises `KeyboardInterrupt` after restoring
+    the terminal input mode.
     """
 
     if timeout < 0:
@@ -134,6 +138,8 @@ def _read_posix_response_bytes(input_fd: int, timeout: float) -> str:
         chunk = os.read(input_fd, 1)
         if not chunk:
             break
+        if chunk == _CTRL_C_BYTE:
+            raise KeyboardInterrupt
         response.extend(chunk)
         if chunk == b"\x07" or response.endswith(b"\033\\"):
             break
@@ -170,6 +176,8 @@ def _read_windows_response_characters(msvcrt: ModuleType, timeout: float) -> str
             break
         if bool(getattr(msvcrt, "kbhit")()):
             character = str(getattr(msvcrt, "getwch")())
+            if character == _CTRL_C_CHARACTER:
+                raise KeyboardInterrupt
             response.append(character)
             text = "".join(response)
             if character == "\007" or text.endswith("\033\\"):

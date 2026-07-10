@@ -1,12 +1,23 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+import os
+import sys
+import threading
+from types import ModuleType
 from typing import TextIO, cast
 from unittest import TestCase
 from unittest.mock import patch
 
 from ansi_footer import has_dark_background
-from ansi_footer.terminal import _parse_background_response, _read_background_response
+from ansi_footer.terminal import (
+    _CTRL_C_BYTE,
+    _CTRL_C_CHARACTER,
+    _parse_background_response,
+    _read_background_response,
+    _read_posix_response_bytes,
+    _read_windows_response_characters,
+)
 
 
 class FilenoStream:
@@ -93,6 +104,65 @@ class TerminalTests(TestCase):
             )
 
         read_posix_response.assert_not_called()
+
+    def test_posix_response_reader_raises_when_ctrl_c_is_read(self) -> None:
+        with (
+            patch("select.select", return_value=([0], [], [])),
+            patch("os.read", return_value=_CTRL_C_BYTE),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            _read_posix_response_bytes(0, 2)
+
+    def test_windows_response_reader_raises_when_ctrl_c_is_read(self) -> None:
+        msvcrt = ModuleType("msvcrt")
+        setattr(msvcrt, "kbhit", lambda: True)
+        setattr(msvcrt, "getwch", lambda: _CTRL_C_CHARACTER)
+
+        with self.assertRaises(KeyboardInterrupt):
+            _read_windows_response_characters(msvcrt, 2)
+
+    def test_ctrl_c_interrupts_background_probe_and_restores_terminal(self) -> None:
+        if sys.platform == "win32":
+            self.skipTest("PTY terminal restoration is POSIX-specific")
+
+        import pty
+        import select
+        import termios
+
+        master_fd, slave_fd = pty.openpty()
+        attributes_before = termios.tcgetattr(slave_fd)
+        received: list[bytes] = []
+
+        def send_ctrl_c() -> None:
+            readable, _, _ = select.select([master_fd], [], [], 1)
+            if readable:
+                received.append(os.read(master_fd, 256))
+                os.write(master_fd, _CTRL_C_BYTE)
+
+        sender = threading.Thread(target=send_ctrl_c)
+        sender.start()
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                has_dark_background(
+                    input_stream=cast(TextIO, FilenoStream(slave_fd)),
+                    output_stream=cast(TextIO, FilenoStream(slave_fd)),
+                )
+            attributes_after = termios.tcgetattr(slave_fd)
+        finally:
+            sender.join(timeout=2)
+            os.close(master_fd)
+            os.close(slave_fd)
+
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(received, [b"\033]11;?\x07"])
+        self.assertEqual(attributes_after[:3], attributes_before[:3])
+        self.assertEqual(attributes_after[4:], attributes_before[4:])
+        # macOS sets PENDIN after input arrives; it is queue state, not terminal mode.
+        mode_mask = ~getattr(termios, "PENDIN", 0)
+        self.assertEqual(
+            int(attributes_after[3]) & mode_mask,
+            int(attributes_before[3]) & mode_mask,
+        )
 
     def test_parse_background_response_terminated_by_bel(self) -> None:
         self.assertEqual(
