@@ -43,19 +43,21 @@ def has_dark_background(
 
     If the input or output stream is not interactive, the terminal does not
     answer in time, or the response cannot be parsed, `fallback` is returned.
+    A zero timeout returns `fallback` without inspecting the streams or sending
+    a query. Unexpected errors propagate. On POSIX, failure to restore terminal
+    input mode also propagates because the terminal may remain in raw mode.
     Pressing Ctrl-C during the probe raises `KeyboardInterrupt` after restoring
     the terminal input mode.
     """
 
     if timeout < 0:
         raise ValueError("timeout must be non-negative")
+    if timeout == 0:
+        return fallback
 
     input_ = sys.stdin if input_stream is None else input_stream
     output = sys.stdout if output_stream is None else output_stream
-    try:
-        color = _query_background_color(timeout, input_, output)
-    except Exception:
-        return fallback
+    color = _query_background_color(timeout, input_, output)
     if color is None:
         return fallback
     return is_dark_color(color)
@@ -106,18 +108,35 @@ def _read_posix_response(
     input_stream: TextIO,
     output: TextIO,
 ) -> str | None:
-    import termios
-    import tty
-
-    input_fd = input_stream.fileno()
-    output_fd = output.fileno()
-    old_attributes = termios.tcgetattr(input_fd)
     try:
-        tty.setraw(input_fd)
-        os.write(output_fd, _BACKGROUND_QUERY.encode())
-        return _read_posix_response_bytes(input_fd, timeout)
-    except OSError:
+        import select
+        import termios
+        import tty
+    except ImportError:
         return None
+
+    if not hasattr(select, "select"):
+        return None
+
+    try:
+        input_fd = input_stream.fileno()
+        output_fd = output.fileno()
+        old_attributes = termios.tcgetattr(input_fd)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+    try:
+        select.select([input_fd], [], [], 0)
+    except (OSError, ValueError):
+        return None
+
+    try:
+        try:
+            tty.setraw(input_fd)
+            os.write(output_fd, _BACKGROUND_QUERY.encode())
+            return _read_posix_response_bytes(input_fd, timeout)
+        except (OSError, ValueError):
+            return None
     finally:
         termios.tcsetattr(input_fd, termios.TCSADRAIN, old_attributes)
 
@@ -161,9 +180,12 @@ def _read_windows_response(timeout: float, output: TextIO) -> str | None:
     except ImportError:
         return None
 
-    output.write(_BACKGROUND_QUERY)
-    output.flush()
-    return _read_windows_response_characters(msvcrt, timeout)
+    try:
+        output.write(_BACKGROUND_QUERY)
+        output.flush()
+        return _read_windows_response_characters(msvcrt, timeout)
+    except (OSError, ValueError):
+        return None
 
 
 def _read_windows_response_characters(msvcrt: ModuleType, timeout: float) -> str:
