@@ -6,9 +6,9 @@ from numbers import Real
 from threading import RLock
 from typing import Protocol, TypeVar
 
-from ansi_footer.span import Span, fit_spans
+from ansi_footer.segment import Segment, cell_width, clip_text, contain_sgr, fit_text
 from ansi_footer.style import Style
-from ansi_footer.widgets._eta import eta_text, eta_width
+from ansi_footer.widgets._eta import eta_segments
 from ansi_footer.widgets._elapsed import format_eta
 from ansi_footer.widgets._state import StatusState
 from ansi_footer.widgets.status import Status
@@ -29,19 +29,18 @@ WidgetT = TypeVar("WidgetT", bound=Widget)
 class _GroupBase:
     """Shared implementation for nested live widget groups.
 
-    `text` and `width` have the same meaning as in `Text` and `Status`.
-    `show_elapsed` controls the right-side elapsed time counter on the group
-    status line. Child widgets keep their own elapsed counters.
+    `text` has the same meaning as in `Text` and `Status`. `show_elapsed`
+    controls the right-side elapsed time counter on the group status line.
+    Child widgets keep their own elapsed counters.
     """
 
     def __init__(
         self,
         text: object = "",
         *,
-        width: int | None = None,
         show_elapsed: bool = True,
     ) -> None:
-        self._status = Status(text, width=width, show_elapsed=show_elapsed)
+        self._status = Status(text, show_elapsed=show_elapsed)
         self._widgets: list[Widget] = []
         self._lock = RLock()
 
@@ -56,22 +55,22 @@ class _GroupBase:
             self._widgets.append(widget)
         return widget
 
-    def update(self, text: object, /, *, width: int | None = None) -> None:
+    def update(self, text: object, /) -> None:
         with self._lock:
-            self._status.update(text, width=width)
+            self._status.update(text)
 
     def view(self, columns: int, style: Style) -> list[str]:
         with self._lock:
             widgets = list(self._widgets)
-            status_suffix, status_suffix_width = self._status_suffix(widgets, style)
+            status_suffix = self._status_suffix(widgets, style)
 
         lines = self._status._view_with_suffix(
             columns,
             status_suffix,
             style,
-            suffix_width=status_suffix_width,
         )
-        child_columns = max(0, columns - style.tree.width)
+        tree_columns = cell_width(style.tree.branch.render())
+        child_columns = max(0, columns - tree_columns)
 
         for index, widget in enumerate(widgets):
             is_last = index == len(widgets) - 1
@@ -81,14 +80,12 @@ class _GroupBase:
 
             for child_index, line in enumerate(child_lines):
                 prefix = first_prefix if child_index == 0 else next_prefix
-                lines.append(
-                    _prefixed_line(prefix, line, columns, style.tree.width, style)
-                )
+                lines.append(_prefixed_line(prefix, line, columns, style))
 
         return lines
 
-    def _status_suffix(self, widgets: list[Widget], style: Style) -> tuple[str, int]:
-        return "", 0
+    def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
+        return []
 
     def _finish_as_all_success(self) -> None:
         with self._lock:
@@ -134,12 +131,11 @@ class GroupAll(_GroupBase):
         text: object = "",
         *,
         eta_mode: GroupEtaMode,
-        width: int | None = None,
         show_elapsed: bool = True,
     ) -> None:
         if not isinstance(eta_mode, GroupEtaMode):
             raise TypeError("eta_mode must be a GroupEtaMode")
-        super().__init__(text, width=width, show_elapsed=show_elapsed)
+        super().__init__(text, show_elapsed=show_elapsed)
         self._eta_mode = eta_mode
         self._last_eta_seconds: float | None = None
 
@@ -152,9 +148,9 @@ class GroupAll(_GroupBase):
         with self._lock:
             return self._eta_seconds(self._widgets)
 
-    def _status_suffix(self, widgets: list[Widget], style: Style) -> tuple[str, int]:
+    def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
         if self._eta_mode is GroupEtaMode.NONE:
-            return "", 0
+            return []
         return _eta_suffix(self._eta_seconds(widgets), style)
 
     def _eta_seconds(self, widgets: list[Widget]) -> float | None:
@@ -182,10 +178,9 @@ class GroupAny(_GroupBase):
         self,
         text: object = "",
         *,
-        width: int | None = None,
         show_elapsed: bool = True,
     ) -> None:
-        super().__init__(text, width=width, show_elapsed=show_elapsed)
+        super().__init__(text, show_elapsed=show_elapsed)
         self._last_eta_seconds: float | None = None
 
     def finish(self) -> None:
@@ -197,7 +192,7 @@ class GroupAny(_GroupBase):
         with self._lock:
             return self._eta_seconds(self._widgets)
 
-    def _status_suffix(self, widgets: list[Widget], style: Style) -> tuple[str, int]:
+    def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
         return _eta_suffix(self._eta_seconds(widgets), style)
 
     def _eta_seconds(self, widgets: list[Widget]) -> float | None:
@@ -215,15 +210,27 @@ class GroupAny(_GroupBase):
 
 
 def _prefixed_line(
-    prefix: Span,
+    prefix: Segment,
     line: str,
     columns: int,
-    prefix_width: int,
     style: Style,
 ) -> str:
-    if columns < prefix_width:
-        return fit_spans([prefix], columns, ellipsis=style.ellipsis)
-    return f"{prefix.render()}{line}"
+    prefix_text = prefix.render()
+    prefix_columns = cell_width(prefix_text)
+    if columns < prefix_columns:
+        return fit_text(prefix_text, columns, ellipsis=style.ellipsis)
+
+    composed = f"{prefix_text}{line}"
+    if cell_width(composed) <= columns:
+        return composed
+
+    safe_prefix = contain_sgr(prefix_text)
+    remaining_columns = columns - prefix_columns
+    ellipsis = clip_text(style.ellipsis.render(), remaining_columns)
+    fallback = f"{safe_prefix}{ellipsis}"
+    if cell_width(fallback) <= columns:
+        return fallback
+    return safe_prefix
 
 
 def _finished_states(widgets: list[Widget]) -> list[StatusState]:
@@ -242,9 +249,9 @@ def _state_for(widget: Widget) -> StatusState | None:
     return state
 
 
-def _eta_suffix(eta_seconds: float | None, style: Style) -> tuple[str, int]:
+def _eta_suffix(eta_seconds: float | None, style: Style) -> list[Segment]:
     eta = format_eta(eta_seconds)
-    return eta_text(style.eta, eta), eta_width(style.eta, eta)
+    return eta_segments(style.eta, eta)
 
 
 def _all_eta_seconds(

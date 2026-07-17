@@ -3,7 +3,7 @@
 
 from enum import Enum, auto
 
-from ansi_footer.span import Span
+from ansi_footer.segment import Segment
 from ansi_footer.style import Style
 
 
@@ -23,14 +23,11 @@ class Stateful:
     def is_running(self) -> bool:
         return self.state is StatusState.RUNNING
 
-    def marker_span(self, style: Style) -> Span:
-        span = _marker_for(style, self.state, self._marker_index)
+    def marker_segment(self, style: Style) -> Segment:
+        segment = _marker_for(style, self.state, self._marker_index)
         if self.is_running:
             self._marker_index = (self._marker_index + 1) % len(style.status.running)
-        return span
-
-    def marker_width(self, style: Style) -> int:
-        return style.status.width
+        return segment
 
     def require_running(self) -> None:
         if not self.is_running:
@@ -49,7 +46,7 @@ class Stateful:
         self.state = StatusState.INTERRUPTED
 
 
-def _marker_for(style: Style, state: StatusState, index: int) -> Span:
+def _marker_for(style: Style, state: StatusState, index: int) -> Segment:
     if state is StatusState.RUNNING:
         return style.status.running[index % len(style.status.running)]
     if state is StatusState.SUCCESS:

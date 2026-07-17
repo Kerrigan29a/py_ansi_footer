@@ -4,8 +4,11 @@
 from dataclasses import dataclass, replace
 from typing import Self
 
-from ansi_footer._validation import require_int, require_positive_int
-from ansi_footer.span import Span
+import wcwidth
+
+from ansi_footer._validation import require_int
+from ansi_footer.ansi import reset_format
+from ansi_footer.segment import Segment, cell_width
 
 ################################################################################
 # region Types
@@ -15,54 +18,59 @@ Format = tuple[str, str]
 NO_FORMAT: Format = ("", "")
 
 
-def _require_container_span_widths(
-    spans: tuple[Span, ...],
+def _require_segment_width(
+    segment: Segment,
     *,
     width: int,
     name: str,
 ) -> None:
-    span_widths = {span.width for span in spans}
-    if span_widths == {0} or span_widths == {width}:
-        return
-    raise ValueError(f"{name} span widths must all be 0 or all match {name}.width")
-
-
-def _require_span_visible_width(
-    span: Span,
-    *,
-    width: int,
-    name: str,
-) -> None:
-    if span.visible_width() != width:
+    if cell_width(segment.render()) != width:
         raise ValueError(f"{name} must have visible width {width}")
 
 
-def _require_span_visible_width_in(
-    span: Span,
+def _require_segment_width_in(
+    segment: Segment,
     *,
     widths: tuple[int, ...],
     name: str,
 ) -> None:
-    if span.visible_width() not in widths:
+    if cell_width(segment.render()) not in widths:
         expected = " or ".join(str(width) for width in widths)
         raise ValueError(f"{name} must have visible width {expected}")
 
 
+def _require_common_positive_width(
+    segments: tuple[Segment, ...],
+    *,
+    name: str,
+) -> None:
+    widths = {cell_width(segment.render()) for segment in segments}
+    if len(widths) != 1 or next(iter(widths)) <= 0:
+        raise ValueError(f"{name} segments must have the same positive visible width")
+
+
+def _require_single_cell_grapheme(segment: Segment, *, name: str) -> None:
+    rendered = segment.render()
+    visible_text = wcwidth.strip_sequences(rendered)
+    if (
+        len(tuple(wcwidth.iter_graphemes(visible_text))) != 1
+        or cell_width(rendered) != 1
+    ):
+        raise ValueError(f"{name} must contain one grapheme with visible width 1")
+
+
 @dataclass(frozen=True)
 class StatusStyle:
-    running: tuple[Span, ...]
-    success: Span
-    failure: Span
-    interrupted: Span
-    width: int
+    running: tuple[Segment, ...]
+    success: Segment
+    failure: Segment
+    interrupted: Segment
 
     def __post_init__(self) -> None:
-        require_positive_int(self.width, "width")
         if not self.running:
             raise ValueError("running must not be empty")
-        _require_container_span_widths(
+        _require_common_positive_width(
             (*self.running, self.success, self.failure, self.interrupted),
-            width=self.width,
             name="StatusStyle",
         )
 
@@ -76,7 +84,7 @@ class StatusStyle:
     ) -> Self:
         return replace(
             self,
-            running=tuple(span.with_format(*running) for span in self.running),
+            running=tuple(segment.with_format(*running) for segment in self.running),
             success=self.success.with_format(*success),
             failure=self.failure.with_format(*failure),
             interrupted=self.interrupted.with_format(*interrupted),
@@ -85,33 +93,33 @@ class StatusStyle:
 
 @dataclass(frozen=True)
 class ProgressStyle:
-    """Style spans for determinate progress bars.
+    """Style segments for determinate progress bars.
 
     `head` is the last completed cell while progress is running. Any partial
     completed cell counts as completed, so `filled="-"`, `head=">"`, and
     `empty="."` at 50% over 10 cells renders `---->.....`.
 
-    `filled`, `head`, and `empty` should render as one terminal cell each.
-    `open` and `close` should be empty or render as one terminal cell each. The
-    progress layout does not parse ANSI or accept per-cell widths.
+    `filled`, `head`, and `empty` must render as one terminal cell each. `open`
+    and `close` must be empty or render as one terminal cell each. Widths are
+    measured from rendered segments, including Unicode and ANSI sequences.
     """
 
-    filled: Span
-    head: Span
-    empty: Span
-    open: Span
-    close: Span
+    filled: Segment
+    head: Segment
+    empty: Segment
+    open: Segment
+    close: Segment
 
     def __post_init__(self) -> None:
-        _require_span_visible_width(self.filled, width=1, name="ProgressStyle.filled")
-        _require_span_visible_width(self.head, width=1, name="ProgressStyle.head")
-        _require_span_visible_width(self.empty, width=1, name="ProgressStyle.empty")
-        _require_span_visible_width_in(
+        _require_segment_width(self.filled, width=1, name="ProgressStyle.filled")
+        _require_segment_width(self.head, width=1, name="ProgressStyle.head")
+        _require_segment_width(self.empty, width=1, name="ProgressStyle.empty")
+        _require_segment_width_in(
             self.open,
             widths=(0, 1),
             name="ProgressStyle.open",
         )
-        _require_span_visible_width_in(
+        _require_segment_width_in(
             self.close,
             widths=(0, 1),
             name="ProgressStyle.close",
@@ -138,17 +146,14 @@ class ProgressStyle:
 
 @dataclass(frozen=True)
 class TreeStyle:
-    branch: Span
-    last: Span
-    continuation: Span
-    indent: Span
-    width: int
+    branch: Segment
+    last: Segment
+    continuation: Segment
+    indent: Segment
 
     def __post_init__(self) -> None:
-        require_positive_int(self.width, "width")
-        _require_container_span_widths(
+        _require_common_positive_width(
             (self.branch, self.last, self.continuation, self.indent),
-            width=self.width,
             name="TreeStyle",
         )
 
@@ -171,9 +176,9 @@ class TreeStyle:
 
 @dataclass(frozen=True)
 class EtaStyle:
-    open: Span
-    symbol: Span
-    close: Span
+    open: Segment
+    symbol: Segment
+    close: Segment
 
     def with_format(
         self,
@@ -195,7 +200,7 @@ class EtaStyle:
 # region Colors & Formatting
 ###
 
-RESET = "\033[0m"
+RESET = reset_format()
 
 
 def fg_8bit(code: int) -> str:
@@ -239,41 +244,42 @@ LIGHT_SECONDARY = LIGHT_GRAY
 @dataclass(frozen=True)
 class Style:
     progress: ProgressStyle = ProgressStyle(
-        filled=Span("━"),
-        head=Span("╸"),
-        empty=Span("─"),
-        open=Span(""),
-        close=Span(""),
+        filled=Segment("━"),
+        head=Segment("╸"),
+        empty=Segment("─"),
+        open=Segment(""),
+        close=Segment(""),
     )
     status: StatusStyle = StatusStyle(
         running=(
-            Span("⠋"),
-            Span("⠙"),
-            Span("⠹"),
-            Span("⠸"),
-            Span("⠼"),
-            Span("⠴"),
-            Span("⠦"),
-            Span("⠧"),
+            Segment("⠋"),
+            Segment("⠙"),
+            Segment("⠹"),
+            Segment("⠸"),
+            Segment("⠼"),
+            Segment("⠴"),
+            Segment("⠦"),
+            Segment("⠧"),
         ),
-        success=Span("✓"),
-        failure=Span("✗"),
-        interrupted=Span("!"),
-        width=1,
+        success=Segment("✓"),
+        failure=Segment("✗"),
+        interrupted=Segment("!"),
     )
     tree: TreeStyle = TreeStyle(
-        branch=Span("├ "),
-        last=Span("╰ "),
-        continuation=Span("│ "),
-        indent=Span("  "),
-        width=2,
+        branch=Segment("├ "),
+        last=Segment("╰ "),
+        continuation=Segment("│ "),
+        indent=Segment("  "),
     )
     eta: EtaStyle = EtaStyle(
-        open=Span("("),
-        symbol=Span("℮"),
-        close=Span(")"),
+        open=Segment("("),
+        symbol=Segment("℮"),
+        close=Segment(")"),
     )
-    ellipsis: Span = Span("…", width=1)
+    ellipsis: Segment = Segment("…")
+
+    def __post_init__(self) -> None:
+        _require_single_cell_grapheme(self.ellipsis, name="Style.ellipsis")
 
 
 _BASE_STYLE = Style()
@@ -282,32 +288,30 @@ _BASE_STYLE = Style()
 @dataclass(frozen=True)
 class ASCIIStyle(Style):
     progress: ProgressStyle = ProgressStyle(
-        filled=Span("#"),
-        head=Span("#"),
-        empty=Span("."),
-        open=Span(""),
-        close=Span(""),
+        filled=Segment("#"),
+        head=Segment("#"),
+        empty=Segment("."),
+        open=Segment(""),
+        close=Segment(""),
     )
     status: StatusStyle = StatusStyle(
-        running=(Span("|"), Span("/"), Span("-"), Span("\\")),
-        success=Span("+"),
-        failure=Span("-"),
-        interrupted=Span("!"),
-        width=1,
+        running=(Segment("|"), Segment("/"), Segment("-"), Segment("\\")),
+        success=Segment("+"),
+        failure=Segment("-"),
+        interrupted=Segment("!"),
     )
     tree: TreeStyle = TreeStyle(
-        branch=Span(". "),
-        last=Span(". "),
-        continuation=Span("  "),
-        indent=Span("  "),
-        width=2,
+        branch=Segment(". "),
+        last=Segment(". "),
+        continuation=Segment("  "),
+        indent=Segment("  "),
     )
     eta: EtaStyle = EtaStyle(
-        open=Span("("),
-        symbol=Span("ETA", width=3),
-        close=Span(")"),
+        open=Segment("("),
+        symbol=Segment("ETA"),
+        close=Segment(")"),
     )
-    ellipsis: Span = Span("...", width=3)
+    ellipsis: Segment = Segment("~")
 
 
 @dataclass(frozen=True)
@@ -327,7 +331,7 @@ class DarkStyle(Style):
         continuation=(DARK_SECONDARY, RESET),
         indent=(DARK_SECONDARY, RESET),
     )
-    ellipsis: Span = _BASE_STYLE.ellipsis.with_format(DARK_SECONDARY, RESET)
+    ellipsis: Segment = _BASE_STYLE.ellipsis.with_format(DARK_SECONDARY, RESET)
 
 
 @dataclass(frozen=True)
@@ -347,7 +351,7 @@ class LightStyle(Style):
         continuation=(LIGHT_SECONDARY, RESET),
         indent=(LIGHT_SECONDARY, RESET),
     )
-    ellipsis: Span = _BASE_STYLE.ellipsis.with_format(LIGHT_SECONDARY, RESET)
+    ellipsis: Segment = _BASE_STYLE.ellipsis.with_format(LIGHT_SECONDARY, RESET)
 
 
 DEFAULT_STYLE = _BASE_STYLE

@@ -19,7 +19,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "wcwidth>=0.8.2,<1",
+]
 
 [project.optional-dependencies]
 dev = [

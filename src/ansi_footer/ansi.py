@@ -4,6 +4,10 @@
 """Small ANSI sequence helpers."""
 
 
+def reset_format() -> str:
+    return "\033[0m"
+
+
 def clear_line() -> str:
     return "\r\033[2K"
 

@@ -3,69 +3,75 @@
 
 from threading import RLock
 
-from ansi_footer.span import (
-    Span,
-    _content_span,
-    fit_spans,
-    fit_spans_with_width,
-    render_spans,
+from ansi_footer.segment import (
+    Segment,
+    cell_width,
+    clip_text,
+    content_segment,
+    fit_text,
+    render_segments,
 )
 from ansi_footer.style import Style
 from ansi_footer.widgets._elapsed import ElapsedTimer
 
 
-def fit_spans_with_suffix(
-    content: list[Span],
+def fit_segments_with_suffix(
+    content: list[Segment],
     columns: int,
     *,
-    suffix: list[Span],
+    suffix: list[Segment],
     style: Style,
 ) -> str:
-    suffix_width = sum(span.visible_width() for span in suffix)
+    content_text = render_segments(content)
     if not suffix:
-        return fit_spans(content, columns, ellipsis=style.ellipsis)
-    if columns <= suffix_width:
-        return fit_spans(suffix, columns, ellipsis=style.ellipsis)
+        return fit_text(content_text, columns, ellipsis=style.ellipsis)
 
-    content_columns = columns - suffix_width
-    fitted_content, fitted_width = fit_spans_with_width(
-        content,
+    suffix_text = render_segments(suffix)
+    suffix_columns = cell_width(suffix_text)
+    if suffix_columns > columns:
+        return clip_text(style.ellipsis.render(), columns)
+
+    content_columns = columns - suffix_columns
+    fitted_content = fit_text(
+        content_text,
         content_columns,
         ellipsis=style.ellipsis,
     )
-    padding = " " * max(0, content_columns - fitted_width)
-    return f"{fitted_content}{padding}{render_spans(suffix)}"
+    padding = " " * max(0, content_columns - cell_width(fitted_content))
+    return f"{fitted_content}{padding}{suffix_text}"
 
 
 def fit_text_with_elapsed(
-    content: Span,
+    content: Segment,
     columns: int,
     *,
     elapsed: str,
-    elapsed_width: int | None = None,
     style: Style,
 ) -> str:
-    resolved_elapsed_width = len(elapsed) if elapsed_width is None else elapsed_width
     if not elapsed:
-        return fit_spans([content], columns, ellipsis=style.ellipsis)
-    suffix = [Span(f" {elapsed}", width=1 + resolved_elapsed_width)]
-    if content.visible_width() == 0 and not content.text:
-        return fit_spans(
-            [Span(elapsed, width=resolved_elapsed_width, truncatable=True)],
+        return fit_text(content.render(), columns, ellipsis=style.ellipsis)
+
+    if cell_width(content.render()) == 0:
+        return fit_segments_with_suffix(
+            [],
             columns,
-            ellipsis=style.ellipsis,
+            suffix=[Segment(elapsed)],
+            style=style,
         )
 
-    return fit_spans_with_suffix([content], columns, suffix=suffix, style=style)
+    return fit_segments_with_suffix(
+        [content],
+        columns,
+        suffix=[Segment(f" {elapsed}")],
+        style=style,
+    )
 
 
 class Text:
     """Live text widget.
 
-    `text` can be a plain value or a `Span`. Use `Span` when caller text has
-    ANSI styling or a visible terminal width different from `len(text)`.
-    `width` remains as a convenience for plain strings with non-default visible
-    width.
+    `text` can be a plain value or a `Segment`. Use `Segment` to attach SGR
+    formatting without embedding it in the text value.
 
     `show_elapsed` controls the right-side elapsed time counter.
     """
@@ -74,16 +80,15 @@ class Text:
         self,
         text: object = "",
         *,
-        width: int | None = None,
         show_elapsed: bool = True,
     ) -> None:
-        self._content = _content_span(text, width=width)
+        self._content = content_segment(text)
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
         self._lock = RLock()
 
-    def update(self, text: object, /, *, width: int | None = None) -> None:
+    def update(self, text: object, /) -> None:
         with self._lock:
-            self._content = _content_span(text, width=width)
+            self._content = content_segment(text)
 
     def view(self, columns: int, style: Style) -> list[str]:
         with self._lock:

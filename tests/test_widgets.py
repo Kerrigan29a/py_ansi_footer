@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-import re
 from typing import Any
 from unicodedata import east_asian_width
 from unittest import TestCase
@@ -17,11 +16,12 @@ from ansi_footer import (
     EtaStyle,
     LightStyle,
     ProgressStyle,
-    Span,
+    Segment,
     StatusStyle,
     Style,
     TreeStyle,
 )
+from ansi_footer.segment import cell_width, clip_text, fit_text
 from ansi_footer.style import fg_8bit
 from ansi_footer.widgets._elapsed import format_elapsed, format_eta
 from ansi_footer.widgets import (
@@ -36,20 +36,20 @@ from ansi_footer.widgets import (
 )
 
 ASCII_PROGRESS = ProgressStyle(
-    filled=Span("#"),
-    head=Span(">"),
-    empty=Span("-"),
-    open=Span("["),
-    close=Span("]"),
+    filled=Segment("#"),
+    head=Segment(">"),
+    empty=Segment("-"),
+    open=Segment("["),
+    close=Segment("]"),
 )
 ASCII_STYLE = Style(progress=ASCII_PROGRESS)
 BRAILLE_STYLE = Style(
     progress=ProgressStyle(
-        filled=Span("⣿"),
-        head=Span("⣿"),
-        empty=Span("⣉"),
-        open=Span("⢸"),
-        close=Span("⡇"),
+        filled=Segment("⣿"),
+        head=Segment("⣿"),
+        empty=Segment("⣉"),
+        open=Segment("⢸"),
+        close=Segment("⡇"),
     )
 )
 RUNNING_MARKER = "⠋"
@@ -57,11 +57,10 @@ NEXT_RUNNING_MARKER = "⠙"
 SUCCESS_MARKER = "✓"
 FAILURE_MARKER = "✗"
 INTERRUPTED_MARKER = "!"
-ANSI_RE = re.compile(r"\033\[[0-?]*[ -/]*[@-~]")
 
 
 def visible_columns(text: str) -> int:
-    return len(ANSI_RE.sub("", text))
+    return cell_width(text)
 
 
 class SpyWidget:
@@ -136,51 +135,107 @@ class TextTests(TestCase):
 
         self.assertEqual(text.view(1, DEFAULT_STYLE), ["…"])
 
-    def test_width_allows_text_with_ansi_sequences_to_fit(self) -> None:
-        text = Text("\033[1mReady\033[0m", width=5, show_elapsed=False)
+    def test_ascii_style_uses_one_cell_ellipsis(self) -> None:
+        text = Text("Starting", show_elapsed=False)
+
+        self.assertEqual(text.view(0, ASCIIStyle()), [""])
+        self.assertEqual(text.view(1, ASCIIStyle()), ["~"])
+        self.assertEqual(text.view(2, ASCIIStyle()), ["S~"])
+        self.assertEqual(text.view(3, ASCIIStyle()), ["St~"])
+        self.assertEqual(text.view(4, ASCIIStyle()), ["Sta~"])
+
+    def test_segment_ansi_sequences_do_not_consume_layout_columns(self) -> None:
+        text = Text(
+            Segment("Ready", prefix="\033[1m", suffix="\033[0m"),
+            show_elapsed=False,
+        )
 
         self.assertEqual(text.view(5, DEFAULT_STYLE), ["\033[1mReady\033[0m"])
 
-    def test_update_accepts_visible_width(self) -> None:
+    def test_update_measures_formatted_segment(self) -> None:
         text = Text("Starting", show_elapsed=False)
 
-        text.update("\033[32mReady\033[0m", width=5)
+        text.update(Segment("Ready", prefix="\033[32m", suffix="\033[0m"))
 
         self.assertEqual(text.view(5, DEFAULT_STYLE), ["\033[32mReady\033[0m"])
 
-    def test_span_text_keeps_format_when_truncated(self) -> None:
+    def test_plain_text_rejects_ansi_introducer(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            "Segment.text must not contain ANSI control introducers",
+        ):
+            Text("\033[1mReady\033[0m", show_elapsed=False)
+
+    def test_update_rejects_ansi_introducer(self) -> None:
+        text = Text("Starting", show_elapsed=False)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Segment.text must not contain ANSI control introducers",
+        ):
+            text.update("\033[32mReady\033[0m")
+
+    def test_segment_keeps_format_when_truncated(self) -> None:
         text = Text(
-            Span("Ready", prefix="\033[1m", suffix="\033[0m"), show_elapsed=False
+            Segment("Ready", prefix="\033[1m", suffix="\033[0m"), show_elapsed=False
         )
 
         self.assertEqual(text.view(3, DEFAULT_STYLE), ["\033[1mRe\033[0m…"])
 
-    def test_width_must_be_non_negative(self) -> None:
-        with self.assertRaises(ValueError):
-            Text("Ready", width=-1, show_elapsed=False)
+    def test_fitting_preserves_internal_sgr_transitions(self) -> None:
+        rendered = fit_text(
+            "A\033[31mB\033[0m\033[34mCDE\033[0m",
+            4,
+            ellipsis=DEFAULT_STYLE.ellipsis,
+        )
 
-    def test_width_must_be_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "5"]
+        self.assertEqual(rendered, "A\033[31mB\033[0m\033[34mC\033[0m…")
 
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    Text("Ready", width=width, show_elapsed=False)
+    def test_truncation_closes_unterminated_sgr_before_following_text(self) -> None:
+        text = Text(Segment("Ready", prefix="\033[31m"), show_elapsed=False)
 
-    def test_update_width_must_be_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "5"]
+        rendered = text.view(3, DEFAULT_STYLE)[0]
+
+        self.assertEqual(rendered, "\033[31mRe\033[0m…")
+        self.assertEqual(f"{rendered}X", "\033[31mRe\033[0m…X")
+
+    def test_text_rejects_removed_width_parameter(self) -> None:
+        text_type: Any = Text
+
+        with self.assertRaises(TypeError):
+            text_type("Ready", width=5, show_elapsed=False)
+
+    def test_update_rejects_removed_width_parameter(self) -> None:
         text = Text("Ready", show_elapsed=False)
+        update: Any = text.update
 
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    text.update("Ready", width=width)
+        with self.assertRaises(TypeError):
+            update("Done", width=4)
+
+    def test_text_measures_cjk_combining_and_emoji_cells(self) -> None:
+        self.assertEqual(
+            Text("界A", show_elapsed=False).view(3, DEFAULT_STYLE), ["界A"]
+        )
+        self.assertEqual(
+            Text("e\u0301A", show_elapsed=False).view(2, DEFAULT_STYLE), ["e\u0301A"]
+        )
+        self.assertEqual(
+            Text("👩\u200d💻A", show_elapsed=False).view(3, DEFAULT_STYLE),
+            ["👩\u200d💻A"],
+        )
 
     def test_elapsed_is_shown_by_default(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             text = Text("Ready")
 
             self.assertEqual(text.view(20, DEFAULT_STYLE), ["Ready       00:00:05"])
+
+    def test_elapsed_suffix_is_atomic_when_space_is_tight(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5, 5]):
+            text = Text("Ready")
+
+            self.assertEqual(text.view(8, DEFAULT_STYLE), ["…"])
+            self.assertEqual(text.view(9, DEFAULT_STYLE), [" 00:00:05"])
 
     def test_elapsed_can_be_hidden(self) -> None:
         text = Text("Ready", show_elapsed=False)
@@ -226,14 +281,14 @@ class StyleTests(TestCase):
                 "Status",
                 "StatusState",
                 "StatusStyle",
-                "Span",
+                "Segment",
                 "Style",
                 "Text",
                 "TreeStyle",
             },
         )
         self.assertNotIn("_validation", ansi_footer.__all__)
-        self.assertNotIn("_content_span", ansi_footer.__all__)
+        self.assertNotIn("Span", ansi_footer.__all__)
         for name in ansi_footer.__all__:
             with self.subTest(name=name):
                 self.assertTrue(hasattr(ansi_footer, name))
@@ -252,212 +307,267 @@ class StyleTests(TestCase):
                 "Text",
             },
         )
-        self.assertNotIn("Span", widgets.__all__)
+        self.assertNotIn("Segment", widgets.__all__)
         self.assertNotIn("Style", widgets.__all__)
         self.assertNotIn("ProgressStyle", widgets.__all__)
         for name in widgets.__all__:
             with self.subTest(name=name):
                 self.assertTrue(hasattr(widgets, name))
 
-    def test_span_wraps_text(self) -> None:
-        span = Span("Ready", prefix="<", suffix=">")
+    def test_segment_wraps_text_with_sgr(self) -> None:
+        segment = Segment("Ready", prefix="\033[1m", suffix="\033[0m")
 
-        self.assertEqual(span.render(), "<Ready>")
+        self.assertEqual(segment.render(), "\033[1mReady\033[0m")
 
-    def test_plain_span_is_identity(self) -> None:
-        self.assertEqual(Span("Ready").render(), "Ready")
+    def test_plain_segment_is_identity(self) -> None:
+        self.assertEqual(Segment("Ready").render(), "Ready")
 
-    def test_span_visible_width_uses_explicit_width_or_text_length(self) -> None:
-        self.assertEqual(Span("Ready").visible_width(), 5)
-        self.assertEqual(Span("Ready", width=3).visible_width(), 3)
+    def test_segment_accepts_complete_sgr_wrappers(self) -> None:
+        wrappers = (
+            "",
+            "\033[m",
+            "\033[1m\033[38;5;160m",
+            "\033[38;2;10;20;30m",
+            "\033[38:2::10:20:30m",
+            "\x9b31m",
+        )
 
-    def test_span_width_must_be_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "5"]
+        for wrapper in wrappers:
+            with self.subTest(wrapper=wrapper):
+                segment = Segment("Ready", prefix=wrapper, suffix=wrapper)
+                self.assertEqual(segment.render(), f"{wrapper}Ready{wrapper}")
 
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    Span("Ready", width=width)
+    def test_segment_rejects_ansi_control_introducers_in_text(self) -> None:
+        introducers = ("\033", "\x90", "\x98", "\x9b", "\x9d", "\x9e", "\x9f")
 
-    def test_span_width_must_be_non_negative(self) -> None:
-        with self.assertRaises(ValueError):
-            Span("Ready", width=-1)
+        for introducer in introducers:
+            with self.subTest(introducer=introducer):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Segment.text must not contain ANSI control introducers",
+                ):
+                    Segment(f"Ready{introducer}")
 
-    def test_status_style_width_must_be_positive_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "1"]
+    def test_segment_rejects_non_sgr_wrappers(self) -> None:
+        wrappers = (
+            "plain",
+            "\033[31mplain",
+            "\033[31",
+            "\033[2J",
+            "\033[?25m",
+            "\033]8;;https://example.com\033\\",
+            "\x9b2J",
+        )
 
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    StatusStyle(
-                        running=(Span("~"),),
-                        success=Span("+"),
-                        failure=Span("x"),
-                        interrupted=Span("!"),
-                        width=width,
-                    )
+        for wrapper in wrappers:
+            with self.subTest(wrapper=wrapper, field="prefix"):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Segment.prefix must contain only complete SGR sequences",
+                ):
+                    Segment("Ready", prefix=wrapper)
+            with self.subTest(wrapper=wrapper, field="suffix"):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Segment.suffix must contain only complete SGR sequences",
+                ):
+                    Segment("Ready", suffix=wrapper)
 
+    def test_segment_rejects_removed_width_parameter(self) -> None:
+        segment_type: Any = Segment
+
+        with self.assertRaises(TypeError):
+            segment_type("Ready", width=5)
+
+    def test_cell_width_handles_unicode_and_ansi(self) -> None:
+        self.assertEqual(cell_width("\033[31m界\033[0m"), 2)
+        self.assertEqual(cell_width("e\u0301"), 1)
+        self.assertEqual(cell_width("👩\u200d💻"), 2)
+
+    def test_clip_text_preserves_grapheme_boundaries_and_sgr(self) -> None:
+        self.assertEqual(clip_text("界A", 1), " ")
+        self.assertEqual(clip_text("界A", 2), "界")
+        self.assertEqual(clip_text("e\u0301A", 1), "e\u0301")
+        self.assertEqual(clip_text("👩\u200d💻A", 2), "👩\u200d💻")
+        self.assertEqual(
+            clip_text("\033[31mReady\033[0m", 3),
+            "\033[31mRea\033[0m",
+        )
+
+    def test_style_requires_one_single_cell_ellipsis_grapheme(self) -> None:
+        invalid_ellipses = (
+            Segment(""),
+            Segment("..."),
+            Segment("界"),
+            Segment("\ufe0f\u20e3…"),
+        )
+
+        for ellipsis in invalid_ellipses:
+            with self.subTest(ellipsis=ellipsis):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Style.ellipsis must contain one grapheme with visible width 1",
+                ):
+                    Style(ellipsis=ellipsis)
+
+    def test_style_accepts_formatted_single_cell_ellipsis(self) -> None:
+        style = Style(ellipsis=Segment("~", prefix="\033[31m"))
+        combining_style = Style(ellipsis=Segment("e\u0301"))
+
+        self.assertEqual(style.ellipsis.text, "~")
+        self.assertEqual(combining_style.ellipsis.text, "e\u0301")
+
+    def test_formatted_ellipsis_cannot_style_following_output(self) -> None:
+        style = Style(ellipsis=Segment("~", prefix="\033[31m"))
+        text = Text("ABCDE", show_elapsed=False)
+
+        rendered = text.view(2, style)[0]
+
+        self.assertEqual(rendered, "A\033[31m~\033[0m")
+        self.assertEqual(f"{rendered}X", "A\033[31m~\033[0mX")
+
+    def test_progress_contains_formatted_ellipsis(self) -> None:
+        style = Style(ellipsis=Segment("~", prefix="\033[31m"))
+        progress = Progress(
+            total=10,
+            current=4,
+            show_elapsed=False,
+            show_eta=False,
+        )
+
+        rendered = progress.view(2, style)[0]
+
+        self.assertEqual(rendered, "╸\033[31m~\033[0m")
+        self.assertEqual(cell_width(rendered), 2)
+        self.assertTrue(f"{rendered}X".endswith("\033[0mX"))
+
+    def test_group_status_contains_formatted_ellipsis(self) -> None:
+        style = Style(ellipsis=Segment("~", prefix="\033[31m"))
+        group = Group("ABCDE", show_elapsed=False)
+
+        rendered = group.view(4, style)[0]
+
+        self.assertEqual(rendered, "⠋ A\033[31m~\033[0m")
+        self.assertEqual(cell_width(rendered), 4)
+        self.assertTrue(f"{rendered}X".endswith("\033[0mX"))
+
+    def test_status_style_requires_nonempty_running_frames(self) -> None:
         with self.assertRaises(ValueError):
             StatusStyle(
-                running=(Span("~"),),
-                success=Span("+"),
-                failure=Span("x"),
-                interrupted=Span("!"),
-                width=0,
+                running=(),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
             )
 
-    def test_status_style_allows_all_implicit_span_widths(self) -> None:
+    def test_status_style_accepts_common_measured_width(self) -> None:
         style = StatusStyle(
-            running=(Span("~"),),
-            success=Span("+"),
-            failure=Span("x"),
-            interrupted=Span("!"),
-            width=1,
+            running=(Segment("界"),),
+            success=Segment("好"),
+            failure=Segment("悪"),
+            interrupted=Segment("止"),
         )
 
-        self.assertEqual(style.width, 1)
+        self.assertEqual(cell_width(style.running[0].render()), 2)
 
-    def test_status_style_allows_all_explicit_common_span_widths(self) -> None:
-        style = StatusStyle(
-            running=(Span("~", width=1),),
-            success=Span("+", width=1),
-            failure=Span("x", width=1),
-            interrupted=Span("!", width=1),
-            width=1,
-        )
-
-        self.assertEqual(style.width, 1)
-
-    def test_status_style_rejects_mixed_implicit_and_explicit_span_widths(
-        self,
-    ) -> None:
+    def test_status_style_rejects_different_measured_widths(self) -> None:
         with self.assertRaises(ValueError):
             StatusStyle(
-                running=(Span("~", width=1),),
-                success=Span("+"),
-                failure=Span("x"),
-                interrupted=Span("!"),
+                running=(Segment("界"),),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
+            )
+
+    def test_status_style_rejects_zero_width_markers(self) -> None:
+        with self.assertRaises(ValueError):
+            StatusStyle(
+                running=(Segment(""),),
+                success=Segment(""),
+                failure=Segment(""),
+                interrupted=Segment(""),
+            )
+
+    def test_status_style_rejects_removed_width_parameter(self) -> None:
+        status_style_type: Any = StatusStyle
+
+        with self.assertRaises(TypeError):
+            status_style_type(
+                running=(Segment("|"),),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
                 width=1,
             )
 
-    def test_status_style_rejects_explicit_span_width_different_from_common_width(
-        self,
-    ) -> None:
-        with self.assertRaises(ValueError):
-            StatusStyle(
-                running=(Span("~", width=2),),
-                success=Span("+", width=2),
-                failure=Span("x", width=2),
-                interrupted=Span("!", width=2),
-                width=1,
-            )
-
-    def test_tree_style_width_must_be_positive_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "2"]
-
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    TreeStyle(
-                        branch=Span(". "),
-                        last=Span(". "),
-                        continuation=Span("  "),
-                        indent=Span("  "),
-                        width=width,
-                    )
-
-        with self.assertRaises(ValueError):
-            TreeStyle(
-                branch=Span(". "),
-                last=Span(". "),
-                continuation=Span("  "),
-                indent=Span("  "),
-                width=0,
-            )
-
-    def test_tree_style_allows_all_implicit_span_widths(self) -> None:
+    def test_tree_style_accepts_common_measured_width(self) -> None:
         style = TreeStyle(
-            branch=Span(". "),
-            last=Span(". "),
-            continuation=Span("  "),
-            indent=Span("  "),
-            width=2,
+            branch=Segment("界"),
+            last=Segment("好"),
+            continuation=Segment("悪"),
+            indent=Segment("止"),
         )
 
-        self.assertEqual(style.width, 2)
+        self.assertEqual(cell_width(style.branch.render()), 2)
 
-    def test_tree_style_allows_all_explicit_common_span_widths(self) -> None:
-        style = TreeStyle(
-            branch=Span(". ", width=2),
-            last=Span(". ", width=2),
-            continuation=Span("  ", width=2),
-            indent=Span("  ", width=2),
-            width=2,
-        )
-
-        self.assertEqual(style.width, 2)
-
-    def test_tree_style_rejects_mixed_implicit_and_explicit_span_widths(
-        self,
-    ) -> None:
+    def test_tree_style_rejects_different_measured_widths(self) -> None:
         with self.assertRaises(ValueError):
             TreeStyle(
-                branch=Span(". ", width=2),
-                last=Span(". "),
-                continuation=Span("  "),
-                indent=Span("  "),
-                width=2,
+                branch=Segment("+"),
+                last=Segment(". "),
+                continuation=Segment("  "),
+                indent=Segment("  "),
             )
 
-    def test_tree_style_rejects_explicit_span_width_different_from_common_width(
-        self,
-    ) -> None:
-        with self.assertRaises(ValueError):
-            TreeStyle(
-                branch=Span(". ", width=1),
-                last=Span(". ", width=1),
-                continuation=Span("  ", width=1),
-                indent=Span("  ", width=1),
+    def test_tree_style_rejects_removed_width_parameter(self) -> None:
+        tree_style_type: Any = TreeStyle
+
+        with self.assertRaises(TypeError):
+            tree_style_type(
+                branch=Segment("+ "),
+                last=Segment("\\ "),
+                continuation=Segment("| "),
+                indent=Segment("  "),
                 width=2,
             )
 
     def test_progress_style_accepts_one_cell_bar_tokens(self) -> None:
         style = ProgressStyle(
-            filled=Span("#"),
-            head=Span(">"),
-            empty=Span("-"),
-            open=Span("["),
-            close=Span("]"),
+            filled=Segment("#"),
+            head=Segment(">"),
+            empty=Segment("-"),
+            open=Segment("["),
+            close=Segment("]"),
         )
 
-        self.assertEqual(style.filled.visible_width(), 1)
+        self.assertEqual(cell_width(style.filled.render()), 1)
 
     def test_progress_style_accepts_empty_delimiters(self) -> None:
         style = ProgressStyle(
-            filled=Span("#"),
-            head=Span(">"),
-            empty=Span("-"),
-            open=Span(""),
-            close=Span(""),
+            filled=Segment("#"),
+            head=Segment(">"),
+            empty=Segment("-"),
+            open=Segment(""),
+            close=Segment(""),
         )
 
-        self.assertEqual(style.open.visible_width(), 0)
+        self.assertEqual(cell_width(style.open.render()), 0)
 
     def test_progress_style_rejects_non_one_cell_bar_tokens(self) -> None:
         invalid_styles = [
-            {"filled": Span("##")},
-            {"head": Span(">>")},
-            {"empty": Span("--")},
+            {"filled": Segment("##")},
+            {"head": Segment(">>")},
+            {"empty": Segment("--")},
         ]
 
         for override in invalid_styles:
             with self.subTest(override=override):
                 kwargs = {
-                    "filled": Span("#"),
-                    "head": Span(">"),
-                    "empty": Span("-"),
-                    "open": Span("["),
-                    "close": Span("]"),
+                    "filled": Segment("#"),
+                    "head": Segment(">"),
+                    "empty": Segment("-"),
+                    "open": Segment("["),
+                    "close": Segment("]"),
                 }
                 kwargs.update(override)
                 with self.assertRaises(ValueError):
@@ -465,18 +575,18 @@ class StyleTests(TestCase):
 
     def test_progress_style_rejects_delimiters_wider_than_one_cell(self) -> None:
         invalid_styles = [
-            {"open": Span("[[")},
-            {"close": Span("]]")},
+            {"open": Segment("[[")},
+            {"close": Segment("]]")},
         ]
 
         for override in invalid_styles:
             with self.subTest(override=override):
                 kwargs = {
-                    "filled": Span("#"),
-                    "head": Span(">"),
-                    "empty": Span("-"),
-                    "open": Span("["),
-                    "close": Span("]"),
+                    "filled": Segment("#"),
+                    "head": Segment(">"),
+                    "empty": Segment("-"),
+                    "open": Segment("["),
+                    "close": Segment("]"),
                 }
                 kwargs.update(override)
                 with self.assertRaises(ValueError):
@@ -492,13 +602,13 @@ class StyleTests(TestCase):
 
     def test_ascii_style_uses_ascii_symbols(self) -> None:
         style = ASCIIStyle()
-        spans = (
+        symbols = (
             style.progress.filled.text,
             style.progress.head.text,
             style.progress.empty.text,
             style.progress.open.text,
             style.progress.close.text,
-            *(span.text for span in style.status.running),
+            *(segment.text for segment in style.status.running),
             style.status.success.text,
             style.status.failure.text,
             style.status.interrupted.text,
@@ -512,7 +622,7 @@ class StyleTests(TestCase):
             style.ellipsis.text,
         )
 
-        self.assertTrue(all(span.isascii() for span in spans))
+        self.assertTrue(all(symbol.isascii() for symbol in symbols))
 
     def test_ascii_style_renders_status_with_ascii_marker(self) -> None:
         status = Status("Starting", show_elapsed=False)
@@ -594,23 +704,39 @@ class StyleTests(TestCase):
 
         self.assertEqual(status.view(1, DarkStyle()), ["\033[38;5;239m…\033[0m"])
 
-    def test_progress_style_formats_bar_spans(self) -> None:
+    def test_dark_marker_format_does_not_replace_plain_status_content(self) -> None:
+        status = Status("Ready", show_elapsed=False)
+
+        self.assertEqual(
+            status.view(4, DarkStyle()),
+            ["\033[38;5;32m⠋\033[0m R\033[38;5;239m…\033[0m"],
+        )
+
+    def test_progress_style_formats_bar_segments(self) -> None:
+        bold = ("\033[1m", "\033[0m")
         style = Style(
             progress=ASCII_PROGRESS.with_format(
-                filled=("F", "f"),
-                head=("H", "h"),
-                empty=("E", "e"),
-                open=("O", "o"),
-                close=("C", "c"),
+                filled=bold,
+                head=bold,
+                empty=bold,
+                open=bold,
+                close=bold,
             )
         )
         progress = Progress(show_elapsed=False, show_eta=False, total=10)
 
         progress.update(4)
 
-        self.assertEqual(progress.view(13, style), ["O[oF#fH>hE---eC]c  4/10"])
+        expected = (
+            "\033[1m[\033[0m"
+            "\033[1m#\033[0m"
+            "\033[1m>\033[0m"
+            "\033[1m---\033[0m"
+            "\033[1m]\033[0m  4/10"
+        )
+        self.assertEqual(progress.view(13, style), [expected])
 
-    def test_tree_style_formats_prefixes_without_changing_visible_width(self) -> None:
+    def test_tree_style_formats_prefixes_without_changing_cell_width(self) -> None:
         style = Style(
             tree=DEFAULT_STYLE.tree.with_format(
                 branch=("\033[2m", "\033[0m"),
@@ -632,11 +758,17 @@ class StyleTests(TestCase):
 
 
 class StatusTests(TestCase):
-    def test_state_markers_have_explicit_widths(self) -> None:
+    def test_state_markers_have_a_common_measured_width(self) -> None:
         self.assertEqual(DEFAULT_STYLE.status.running[0].text, RUNNING_MARKER)
-        self.assertEqual(DEFAULT_STYLE.status.width, 1)
         self.assertEqual(DEFAULT_STYLE.status.success.text, SUCCESS_MARKER)
         self.assertEqual(DEFAULT_STYLE.status.interrupted.text, INTERRUPTED_MARKER)
+        markers = (
+            *DEFAULT_STYLE.status.running,
+            DEFAULT_STYLE.status.success,
+            DEFAULT_STYLE.status.failure,
+            DEFAULT_STYLE.status.interrupted,
+        )
+        self.assertEqual({cell_width(marker.render()) for marker in markers}, {1})
 
     def test_running_status_uses_running_marker(self) -> None:
         status = Status("Starting", show_elapsed=False)
@@ -655,24 +787,39 @@ class StatusTests(TestCase):
     def test_status_uses_supplied_style_markers(self) -> None:
         style = Style(
             status=StatusStyle(
-                running=(Span("~"),),
-                success=Span("+"),
-                failure=Span("x"),
-                interrupted=Span("!"),
-                width=1,
+                running=(Segment("~"),),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
             )
         )
         status = Status("Starting", show_elapsed=False)
 
         self.assertEqual(status.view(80, style), ["~ Starting"])
 
-    def test_status_width_must_be_integer(self) -> None:
-        invalid_widths: list[Any] = [True, 1.5, "5"]
+    def test_status_rejects_removed_width_parameter(self) -> None:
+        status_type: Any = Status
 
-        for width in invalid_widths:
-            with self.subTest(width=width):
-                with self.assertRaises(TypeError):
-                    Status("Starting", width=width, show_elapsed=False)
+        with self.assertRaises(TypeError):
+            status_type("Starting", width=5, show_elapsed=False)
+
+    def test_status_update_rejects_removed_width_parameter(self) -> None:
+        status = Status("Starting", show_elapsed=False)
+        update: Any = status.update
+
+        with self.assertRaises(TypeError):
+            update("Ready", width=5)
+
+    def test_formatted_segment_keeps_format_when_status_is_truncated(self) -> None:
+        status = Status(
+            Segment("Ready", prefix="\033[1m", suffix="\033[0m"),
+            show_elapsed=False,
+        )
+
+        self.assertEqual(
+            status.view(5, DEFAULT_STYLE),
+            [f"{RUNNING_MARKER} \033[1mRe\033[0m…"],
+        )
 
     def test_update_replaces_status_text(self) -> None:
         status = Status("Starting", show_elapsed=False)
@@ -730,8 +877,11 @@ class StatusTests(TestCase):
 
         self.assertEqual(status.view(5, DEFAULT_STYLE), [f"{RUNNING_MARKER} Ru…"])
 
-    def test_width_excludes_status_marker(self) -> None:
-        status = Status("\033[1mReady\033[0m", width=5, show_elapsed=False)
+    def test_status_measures_formatted_content_after_marker(self) -> None:
+        status = Status(
+            Segment("Ready", prefix="\033[1m", suffix="\033[0m"),
+            show_elapsed=False,
+        )
 
         expected = f"{RUNNING_MARKER} \033[1mReady\033[0m"
         self.assertEqual(status.view(7, DEFAULT_STYLE), [expected])
@@ -757,6 +907,36 @@ class AnsiTests(TestCase):
 
 
 class GroupTests(TestCase):
+    def test_group_rejects_removed_width_parameter(self) -> None:
+        group_type: Any = Group
+
+        with self.assertRaises(TypeError):
+            group_type("Tasks", width=5, show_elapsed=False)
+
+    def test_group_all_rejects_removed_width_parameter(self) -> None:
+        group_all_type: Any = GroupAll
+
+        with self.assertRaises(TypeError):
+            group_all_type(
+                "Tasks",
+                eta_mode=GroupEtaMode.NONE,
+                width=5,
+                show_elapsed=False,
+            )
+
+    def test_group_any_rejects_removed_width_parameter(self) -> None:
+        group_any_type: Any = GroupAny
+
+        with self.assertRaises(TypeError):
+            group_any_type("Tasks", width=5, show_elapsed=False)
+
+    def test_group_update_rejects_removed_width_parameter(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        update: Any = group.update
+
+        with self.assertRaises(TypeError):
+            update("Ready", width=5)
+
     def test_empty_group_renders_status_line(self) -> None:
         group = Group("Tasks", show_elapsed=False)
 
@@ -793,11 +973,10 @@ class GroupTests(TestCase):
     def test_group_uses_supplied_style_tree_prefixes(self) -> None:
         style = Style(
             tree=TreeStyle(
-                branch=Span("+ "),
-                last=Span("\\ "),
-                continuation=Span("| "),
-                indent=Span("  "),
-                width=2,
+                branch=Segment("+ "),
+                last=Segment("\\ "),
+                continuation=Segment("| "),
+                indent=Segment("  "),
             )
         )
         group = Group("Tasks", show_elapsed=False)
@@ -821,6 +1000,25 @@ class GroupTests(TestCase):
                 "  Four",
             ],
         )
+
+    def test_group_rechecks_width_after_prefix_and_child_grapheme_composition(
+        self,
+    ) -> None:
+        style = Style(
+            tree=TreeStyle(
+                branch=Segment("#"),
+                last=Segment("#"),
+                continuation=Segment("#"),
+                indent=Segment("#"),
+            )
+        )
+        group = Group("Tasks", show_elapsed=False)
+        group.add(Text("\ufe0f\u20e3X", show_elapsed=False))
+
+        rendered = group.view(2, style)[1]
+
+        self.assertEqual(rendered, "#…")
+        self.assertEqual(cell_width(rendered), 2)
 
     def test_group_passes_remaining_columns_to_children(self) -> None:
         group = Group("Tasks", show_elapsed=False)
@@ -1053,6 +1251,17 @@ class GroupTests(TestCase):
         self.assertTrue(line.endswith("(℮ 00:00:06)"))
         self.assertEqual(len(line), 30)
 
+    def test_group_eta_suffix_is_atomic_when_space_is_tight(self) -> None:
+        group = GroupAll(
+            "Tasks",
+            eta_mode=GroupEtaMode.PARALLEL,
+            show_elapsed=False,
+        )
+        group.add(EtaSpyWidget(["Known"], 10))
+
+        self.assertEqual(group.view(12, DEFAULT_STYLE)[0], "…")
+        self.assertEqual(group.view(13, DEFAULT_STYLE)[0], " (℮ 00:00:10)")
+
     def test_group_all_none_eta_mode_omits_aggregate_eta(self) -> None:
         group = GroupAll("Tasks", eta_mode=GroupEtaMode.NONE, show_elapsed=False)
         group.add(EtaSpyWidget(["First"], 10))
@@ -1247,7 +1456,7 @@ class GroupTests(TestCase):
 
 class ProgressTests(TestCase):
     def test_eta_symbol_uses_one_cell_layout_width(self) -> None:
-        self.assertEqual(DEFAULT_STYLE.eta.symbol.visible_width(), 1)
+        self.assertEqual(cell_width(DEFAULT_STYLE.eta.symbol.render()), 1)
         self.assertEqual(east_asian_width(DEFAULT_STYLE.eta.symbol.text), "N")
 
     def test_progress_does_not_inherit_status_text_api(self) -> None:
@@ -1364,8 +1573,8 @@ class ProgressTests(TestCase):
             progress.view(30, ASCII_STYLE), ["⠋ Download [####>----]  50/100"]
         )
 
-    def test_label_span_allows_formatted_label_to_fit(self) -> None:
-        label = Span("Download", prefix="\033[36m", suffix="\033[0m")
+    def test_label_segment_allows_formatted_label_to_fit(self) -> None:
+        label = Segment("Download", prefix="\033[36m", suffix="\033[0m")
         progress = Progress(
             show_elapsed=False,
             show_eta=False,
@@ -1380,8 +1589,8 @@ class ProgressTests(TestCase):
             ["⠋ \033[36mDownload\033[0m [####>----]  50/100"],
         )
 
-    def test_unit_span_allows_formatted_unit_to_fit(self) -> None:
-        unit = Span("bytes", prefix="\033[2m", suffix="\033[0m")
+    def test_unit_segment_allows_formatted_unit_to_fit(self) -> None:
+        unit = Segment("bytes", prefix="\033[2m", suffix="\033[0m")
         progress = Progress(
             show_elapsed=False,
             show_eta=False,
@@ -1405,7 +1614,73 @@ class ProgressTests(TestCase):
 
         self.assertEqual(len(progress.view(12, ASCII_STYLE)[0]), 12)
 
-    def test_progress_does_not_cut_formatted_style_spans(self) -> None:
+    def test_progress_preserves_left_to_right_narrow_layout_precedence(self) -> None:
+        progress = Progress(
+            show_elapsed=False,
+            show_eta=False,
+            total=100,
+            unit="bytes",
+            show_percent=True,
+        )
+        progress.update(50)
+
+        self.assertEqual(progress.view(1, ASCII_STYLE), ["…"])
+        self.assertEqual(progress.view(12, ASCII_STYLE), ["[>]  50/100…"])
+        self.assertEqual(progress.view(16, ASCII_STYLE), ["[>]  50/100 byt…"])
+        self.assertEqual(progress.view(18, ASCII_STYLE), ["[>]  50/100 bytes…"])
+
+    def test_progress_does_not_clip_a_fixed_wide_status_marker(self) -> None:
+        style = Style(
+            progress=ASCII_PROGRESS,
+            status=StatusStyle(
+                running=(Segment("界"),),
+                success=Segment("好"),
+                failure=Segment("悪"),
+                interrupted=Segment("止"),
+            ),
+        )
+        progress = Progress(
+            show_elapsed=False,
+            show_eta=False,
+            label="Download",
+            total=10,
+            current=4,
+        )
+
+        self.assertEqual(progress.view(2, style), ["…"])
+        self.assertEqual(progress.view(3, style), ["界…"])
+
+    def test_progress_contains_active_sgr_before_truncation_ellipsis(self) -> None:
+        progress = Progress(
+            show_elapsed=False,
+            show_eta=False,
+            label=Segment("A", prefix="\033[31m"),
+            total=10,
+            unit=Segment("B", prefix="\033[0m"),
+        )
+
+        rendered = progress.view(4, DEFAULT_STYLE)[0]
+
+        self.assertEqual(rendered, "⠋ \033[31mA\033[0m…")
+        self.assertEqual(f"{rendered}X", "⠋ \033[31mA\033[0m…X")
+
+    def test_progress_measures_cjk_label_and_unit(self) -> None:
+        progress = Progress(
+            show_elapsed=False,
+            show_eta=False,
+            label="下载",
+            total=10,
+            unit="文件",
+        )
+        progress.update(4)
+
+        expected = f"{RUNNING_MARKER} 下载 [#>---]  4/10 文件"
+        self.assertEqual(
+            progress.view(visible_columns(expected), ASCII_STYLE),
+            [expected],
+        )
+
+    def test_progress_does_not_cut_formatted_style_segments(self) -> None:
         progress = Progress(
             show_elapsed=False,
             show_eta=False,
@@ -1688,9 +1963,9 @@ class ProgressTests(TestCase):
         style = Style(
             progress=ASCII_PROGRESS,
             eta=EtaStyle(
-                open=Span("("),
-                symbol=Span("e"),
-                close=Span(")"),
+                open=Segment("("),
+                symbol=Segment("e"),
+                close=Segment(")"),
             ),
         )
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -1743,11 +2018,11 @@ class ProgressTests(TestCase):
     def test_progress_accepts_custom_style(self) -> None:
         style = Style(
             progress=ProgressStyle(
-                filled=Span("■"),
-                head=Span("▶"),
-                empty=Span("□"),
-                open=Span("{"),
-                close=Span("}"),
+                filled=Segment("■"),
+                head=Segment("▶"),
+                empty=Segment("□"),
+                open=Segment("{"),
+                close=Segment("}"),
             )
         )
         progress = Progress(show_elapsed=False, show_eta=False, total=10)

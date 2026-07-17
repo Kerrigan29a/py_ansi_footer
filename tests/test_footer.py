@@ -10,7 +10,7 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from ansi_footer import DEFAULT_STYLE, Footer, StatusStyle, Style, Span
+from ansi_footer import DEFAULT_STYLE, Footer, StatusStyle, Style, Segment
 from ansi_footer.widgets import Status
 
 
@@ -200,11 +200,10 @@ class FooterTests(TestCase):
             clear_on_exit=False,
             style=Style(
                 status=StatusStyle(
-                    running=(Span("~"),),
-                    success=Span("+"),
-                    failure=Span("x"),
-                    interrupted=Span("!"),
-                    width=1,
+                    running=(Segment("~"),),
+                    success=Segment("+"),
+                    failure=Segment("x"),
+                    interrupted=Segment("!"),
                 )
             ),
         )

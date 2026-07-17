@@ -1,22 +1,27 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from dataclasses import dataclass
 from math import ceil
 from threading import RLock
 
 from ansi_footer._validation import require_int, require_positive_int
-from ansi_footer.span import Span, _content_span, fit_spans
+from ansi_footer.segment import (
+    cell_width,
+    clip_text,
+    contain_sgr,
+    content_segment,
+)
 from ansi_footer.style import ProgressStyle, Style
-from ansi_footer.widgets._eta import eta_spans, eta_width
+from ansi_footer.widgets._eta import eta_segments
 from ansi_footer.widgets._elapsed import ElapsedTimer, format_eta
 from ansi_footer.widgets._state import Stateful, StatusState
 
 
-def _progress_prefix_width(
-    label: Span,
-    marker_width: int,
-) -> int:
-    return marker_width + 1 + label.visible_width()
+@dataclass(frozen=True)
+class _ProgressRegion:
+    text: str
+    flexible: bool = False
 
 
 def _progress_bar(percent: float, width: int, style: ProgressStyle) -> str:
@@ -33,6 +38,62 @@ def _progress_bar(percent: float, width: int, style: ProgressStyle) -> str:
         + style.head.render()
         + style.empty.repeat(empty)
     )
+
+
+def _fit_progress_regions(
+    regions: list[_ProgressRegion],
+    columns: int,
+    *,
+    style: Style,
+) -> str:
+    if columns <= 0:
+        return ""
+
+    full_text = "".join(region.text for region in regions)
+    total_columns = cell_width(full_text)
+    if total_columns <= columns:
+        return f"{full_text}{' ' * (columns - total_columns)}"
+
+    ellipsis = contain_sgr(style.ellipsis.render())
+    ellipsis_columns = cell_width(ellipsis)
+    if ellipsis_columns >= columns:
+        return clip_text(ellipsis, columns)
+
+    fitted = ""
+    target_columns = columns - ellipsis_columns
+    for region in regions:
+        candidate = f"{fitted}{region.text}"
+        if cell_width(candidate) <= target_columns:
+            fitted = candidate
+            continue
+
+        if region.flexible:
+            fitted = clip_text(candidate, target_columns)
+        break
+    candidate = f"{contain_sgr(fitted)}{ellipsis}"
+    if cell_width(candidate) <= columns:
+        return candidate
+    return ellipsis
+
+
+def _progress_bar_width(
+    columns: int,
+    *,
+    before: str,
+    after: str,
+) -> int:
+    best = 1
+    low = 1
+    high = columns
+    while low <= high:
+        candidate = (low + high) // 2
+        candidate_columns = cell_width(f"{before}{' ' * candidate}{after}")
+        if candidate_columns <= columns:
+            best = candidate
+            low = candidate + 1
+        else:
+            high = candidate - 1
+    return best
 
 
 def _eta_seconds(elapsed_seconds: float, current: int, total: int) -> float | None:
@@ -67,9 +128,8 @@ def _require_amount_in_range(current: int, amount: int, total: int) -> None:
 class Progress:
     """Determinate progress widget.
 
-    `label` and `unit` can be plain values or `Span` instances. Use `Span` when
-    caller text contains ANSI styling or characters whose terminal width differs
-    from Python string length.
+    `label` and `unit` can be plain values or `Segment` instances. Use
+    `Segment` to attach SGR formatting without embedding it in the text value.
 
     `show_elapsed` controls the right-side elapsed time counter.
     `show_eta` controls the estimated remaining time while the widget is
@@ -89,8 +149,8 @@ class Progress:
     ) -> None:
         total = require_positive_int(total, "total")
 
-        self._label = _content_span(label)
-        self._unit = _content_span(unit)
+        self._label = content_segment(label)
+        self._unit = content_segment(unit)
         self._state = Stateful()
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
         self._lock = RLock()
@@ -162,64 +222,57 @@ class Progress:
             show_eta = self._show_eta
             elapsed_seconds = self._elapsed.elapsed_seconds()
             elapsed = self._elapsed.text_for(elapsed_seconds)
-            marker = self._state.marker_span(style)
-            marker_width = self._state.marker_width(style)
+            marker = self._state.marker_segment(style)
 
         if columns <= 0:
             return [""]
 
         percent = current / total
-        prefix: list[Span] = []
-        label_visible_width = label.visible_width()
-        prefix_width = _progress_prefix_width(label, marker_width) + 1
-        if label_visible_width > 0:
+        prefix: list[_ProgressRegion] = []
+        if cell_width(label.render()) > 0:
             prefix = [
-                marker,
-                Span(" ", width=1),
-                label,
-                Span(" ", width=1),
+                _ProgressRegion(marker.render()),
+                _ProgressRegion(" "),
+                _ProgressRegion(label.render(), flexible=True),
+                _ProgressRegion(" "),
             ]
-        else:
-            prefix_width = 0
+
         value_width = len(str(total))
         current_text = f"{current:>{value_width}}"
-        suffix = [
-            Span(f" {current_text}/{total}", width=1 + value_width + 1 + value_width)
-        ]
-        suffix_width = 1 + value_width + 1 + value_width
-        unit_visible_width = unit.visible_width()
-        if unit_visible_width > 0:
-            suffix.append(Span(" ", width=1))
-            suffix.append(unit)
-            suffix_width += 1 + unit_visible_width
+        suffix = [_ProgressRegion(f" {current_text}/{total}")]
+        if cell_width(unit.render()) > 0:
+            suffix.append(_ProgressRegion(" "))
+            suffix.append(_ProgressRegion(unit.render(), flexible=True))
         if show_percent:
             percentage = _percent_text(current, total)
             percentage = f"{percentage:>4}"
-            suffix.append(Span(f" {percentage}", width=1 + len(percentage)))
-            suffix_width += 1 + len(percentage)
+            suffix.append(_ProgressRegion(f" {percentage}"))
         if show_eta:
             eta = format_eta(_eta_seconds(elapsed_seconds, current, total))
-            suffix.append(Span(" ", width=1))
-            suffix.extend(eta_spans(style.eta, eta))
-            suffix_width += 1 + eta_width(style.eta, eta)
+            suffix.append(_ProgressRegion(" "))
+            suffix.extend(
+                _ProgressRegion(segment.render())
+                for segment in eta_segments(style.eta, eta)
+            )
         if elapsed:
-            suffix.append(Span(f" {elapsed}", width=1 + len(elapsed)))
-            suffix_width += 1 + len(elapsed)
-        available_width = (
-            columns
-            - prefix_width
-            - suffix_width
-            - style.progress.open.visible_width()
-            - style.progress.close.visible_width()
+            suffix.append(_ProgressRegion(f" {elapsed}"))
+
+        prefix_text = "".join(region.text for region in prefix)
+        suffix_text = "".join(region.text for region in suffix)
+        bar_width = _progress_bar_width(
+            columns,
+            before=f"{prefix_text}{style.progress.open.render()}",
+            after=f"{style.progress.close.render()}{suffix_text}",
         )
-        bar_width = max(1, available_width)
 
         bar = _progress_bar(percent, bar_width, style.progress)
-        spans = [
-            *prefix,
-            style.progress.open,
-            Span(bar, width=bar_width),
-            style.progress.close,
-            *suffix,
-        ]
-        return [fit_spans(spans, columns, ellipsis=style.ellipsis)]
+        regions = list(prefix)
+        regions.extend(
+            [
+                _ProgressRegion(style.progress.open.render()),
+                _ProgressRegion(bar),
+                _ProgressRegion(style.progress.close.render()),
+            ]
+        )
+        regions.extend(suffix)
+        return [_fit_progress_regions(regions, columns, style=style)]

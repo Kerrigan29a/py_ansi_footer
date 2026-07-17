@@ -28,6 +28,9 @@ the whole terminal.
 
 `ansi-footer` requires Python 3.12 or newer.
 
+The package uses `wcwidth` to measure Unicode terminal cells, parse ANSI
+formatting sequences, and clip text without splitting grapheme clusters.
+
 The CI/CD workflows test Python 3.12 through 3.14, including the free-threaded
 3.14 build.
 
@@ -86,7 +89,7 @@ The root package is the preferred import surface:
 
 ```python
 from ansi_footer import Footer, Group, GroupAll, GroupAny, Progress, Status, Text
-from ansi_footer import ASCIIStyle, DarkStyle, LightStyle, Span
+from ansi_footer import ASCIIStyle, DarkStyle, LightStyle, Segment
 ```
 
 `ansi_footer.widgets` only reexports widget classes and widget state or policy
@@ -285,8 +288,9 @@ while progress is between zero and total. For example, 5/10 over 10 cells
 renders four filled cells, one head cell, and five empty cells.
 
 Use `with_format()` on `StatusStyle`, `ProgressStyle`, `TreeStyle`, or
-`EtaStyle` to derive a formatted copy without changing raw text or visible
-width.
+`EtaStyle` to derive a formatted copy without changing the underlying text.
+Style construction rejects progress symbols with invalid measured widths and
+status or tree symbols whose measured widths differ from their peers.
 
 ## Dark Or Light Background Detection
 
@@ -338,40 +342,63 @@ Unicode, or `--style ascii` for ASCII-only output.
 ## Text Width And ANSI Content
 
 Widget text, status text, progress labels, and progress units are trusted
-terminal content. Built-in widgets do not sanitize ANSI or other control
-sequences, so callers can intentionally use terminal styling.
+one-line content, not arbitrary terminal streams. Plain values and
+`Segment.text` reject ESC and C1 ANSI introducers. Use a `Segment` when content
+needs terminal styling.
 
-Callers are responsible for keeping widget content compatible with the footer.
-Newlines, carriage returns, cursor movement, BEL, and similar control
-characters can break the one-widget-line layout.
+`Segment.prefix` and `Segment.suffix` may be empty or contain a concatenation
+of complete SGR formatting sequences. Other CSI commands, every OSC command,
+plain text mixed into a wrapper, and incomplete sequences raise `ValueError`.
 
-Plain strings use `len(text)` as visible terminal width. That is correct for
-unformatted single-cell text. Use `Span` when content includes ANSI styling,
-CJK characters, emoji, combining characters, or anything whose visible terminal
-width differs from Python string length.
+The library does not validate unrelated control characters. Callers remain
+responsible for keeping widget content compatible with the footer. Tabs,
+newlines, carriage returns, BEL, and similar controls can break the
+one-widget-line layout. Raw tabs are unsupported because their absolute stops
+change when a group prefix moves a child widget; pass the intended spaces
+instead.
+
+The layout measures rendered text in terminal cells. SGR formatting does not
+consume cells; CJK characters, combining sequences, emoji, and zero-width
+joiner sequences are measured from their Unicode display behavior. Clipping
+preserves grapheme and SGR boundaries and closes active formatting before later
+footer content.
+
+Use `Segment` when text and its formatting should remain separate. A segment
+owns only its text and optional SGR prefix and suffix. It does not accept a
+caller-supplied width or choose whether it can be truncated.
 
 ```python
-from ansi_footer import Progress, Span
+from ansi_footer import Progress, Segment
 
 Progress(
-    label=Span("Download", prefix="\033[1m", suffix="\033[0m"),
+    label=Segment("Download", prefix="\033[1m", suffix="\033[0m"),
     total=100,
-    unit=Span("bytes", prefix="\033[2m", suffix="\033[0m"),
+    unit=Segment("bytes", prefix="\033[2m", suffix="\033[0m"),
 )
 ```
 
-`Span.width` is a layout hint. It is not a sanitizer and it is not a full ANSI
-parser. Use `Span(prefix=..., suffix=...)` instead of embedding ANSI sequences
-inside plain strings when content may be truncated.
+Plain strings cannot contain ANSI formatting. Keep formatting explicit through
+`Segment(prefix=..., suffix=...)`.
 
-Style symbols are also `Span` objects. `StatusStyle.width` and `TreeStyle.width`
-are the source of truth for marker or prefix width. Their child spans must leave
-`Span.width` at `0`, or all explicitly repeat the same container width. This
-catches mixed hardcoded widths without trying to infer real terminal glyph
-width.
+Style symbols are also `Segment` objects. All running and terminal status
+markers must have one common measured width. All tree prefixes must also share
+one measured width. These invariants keep animation frames and nested lines
+aligned without a second declared-width value.
 
-`ProgressStyle.filled`, `head`, and `empty` must have visible width `1`.
-`ProgressStyle.open` and `close` must have visible width `0` or `1`.
+`ProgressStyle.filled`, `head`, and `empty` must each occupy one cell.
+`ProgressStyle.open` and `close` must occupy zero or one cell. Progress labels
+and units are flexible; ratios, percentages, ETA values, and elapsed times are
+kept atomic when the terminal becomes narrow.
+
+The configured ellipsis marks truncation. It must contain exactly one grapheme
+and occupy exactly one terminal cell; invalid custom styles raise `ValueError`.
+The Unicode styles use `…`, and `ASCIIStyle` uses `~`. SGR formatting may be
+attached through the segment wrappers; truncation contains that formatting so
+it cannot affect later output.
+
+Unicode ambiguous-width characters are treated as one cell. A terminal or font
+can choose different display widths, so alignment can still vary for ambiguous
+or newly introduced glyphs.
 
 ## Package Shape
 

@@ -3,7 +3,7 @@
 
 """ANSI terminal live regions and progress widgets."""
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 from ansi_footer.footer import Footer
 from ansi_footer.style import (
@@ -17,7 +17,7 @@ from ansi_footer.style import (
     Style,
     TreeStyle,
 )
-from ansi_footer.span import Span
+from ansi_footer.segment import Segment
 from ansi_footer.terminal import has_dark_background
 from ansi_footer.widgets._state import StatusState
 from ansi_footer.widgets import (
@@ -47,7 +47,7 @@ __all__ = [
     "Status",
     "StatusState",
     "StatusStyle",
-    "Span",
+    "Segment",
     "Style",
     "Text",
     "TreeStyle",

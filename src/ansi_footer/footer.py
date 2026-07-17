@@ -17,7 +17,7 @@ from ansi_footer.ansi import (
     scroll_region,
     window_title,
 )
-from ansi_footer.span import Span, fit_spans
+from ansi_footer.segment import fit_text
 from ansi_footer.style import DEFAULT_STYLE, Style
 from ansi_footer._windows_console import enable_windows_virtual_terminal
 
@@ -237,11 +237,7 @@ class Footer:
 
 
 def _fit_line(line: str, columns: int, style: Style) -> str:
-    return fit_spans(
-        [Span(line, width=len(line), truncatable=True)],
-        columns,
-        ellipsis=style.ellipsis,
-    )
+    return fit_text(line, columns, ellipsis=style.ellipsis)
 
 
 def _terminal_size(stream: TextIO) -> os.terminal_size:
