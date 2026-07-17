@@ -40,6 +40,36 @@ class TerminalStringIO(StringIO):
         return True
 
 
+class FaultyTerminalStringIO(TerminalStringIO):
+    def __init__(
+        self,
+        *,
+        fail_write_at: int | None = None,
+        short_write_at: int | None = None,
+        fail_flushes: int = 0,
+    ) -> None:
+        super().__init__()
+        self.fail_write_at = fail_write_at
+        self.short_write_at = short_write_at
+        self.fail_flushes = fail_flushes
+        self.write_calls = 0
+
+    def write(self, value: str) -> int:
+        self.write_calls += 1
+        if self.write_calls == self.fail_write_at:
+            super().write(value[: max(1, len(value) // 2)])
+            raise OSError("write failed")
+        if self.write_calls == self.short_write_at:
+            return super().write(value[:-1])
+        return super().write(value)
+
+    def flush(self) -> None:
+        if self.fail_flushes:
+            self.fail_flushes -= 1
+            raise OSError("flush failed")
+        super().flush()
+
+
 class FilenoStringIO(StringIO):
     def __init__(self, fileno: int) -> None:
         super().__init__()
@@ -478,6 +508,107 @@ class FooterTests(TestCase):
             footer.render()
 
         self.assertEqual(stream.getvalue().count("\n"), 2)
+
+    def test_render_retries_conservatively_after_same_height_failure(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            stream.fail_write_at = stream.write_calls + 2
+            with self.assertRaisesRegex(OSError, "write failed"):
+                footer.render()
+            retry_start = len(stream.getvalue())
+            footer.render()
+
+        retry_output = stream.getvalue()[retry_start:]
+        self.assertTrue(retry_output.startswith("\n\n"))
+        self.assertTrue(retry_output.endswith("\033[4;1H"))
+
+    def test_finish_recovers_after_partial_first_render_write(self) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=1)
+        footer = Footer(stream=stream)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                footer.render()
+            recovery_start = len(stream.getvalue())
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue()[recovery_start:],
+            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+        )
+
+    def test_finish_recovers_after_short_first_render_write(self) -> None:
+        stream = FaultyTerminalStringIO(short_write_at=1)
+        footer = Footer(stream=stream)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            with self.assertRaisesRegex(OSError, "incomplete terminal write"):
+                footer.render()
+            recovery_start = len(stream.getvalue())
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue()[recovery_start:],
+            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+        )
+
+    def test_finish_recovers_after_write_failure_with_scroll_region_set(
+        self,
+    ) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=3)
+        footer = Footer(stream=stream)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                footer.render()
+            recovery_start = len(stream.getvalue())
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue()[recovery_start:],
+            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+        )
+
+    def test_finish_recovers_after_render_flush_failure(self) -> None:
+        stream = FaultyTerminalStringIO(fail_flushes=1)
+        footer = Footer(stream=stream)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            with self.assertRaisesRegex(OSError, "flush failed"):
+                footer.render()
+            recovery_start = len(stream.getvalue())
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue()[recovery_start:],
+            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+        )
+
+    def test_clear_retries_conservatively_after_flush_failure(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Status", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            stream.fail_flushes = 1
+            with self.assertRaisesRegex(OSError, "flush failed"):
+                footer.clear()
+            retry_start = len(stream.getvalue())
+            footer.clear()
+
+        self.assertEqual(
+            stream.getvalue()[retry_start:],
+            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+        )
 
     def test_render_clears_old_extra_lines_when_height_shrinks(self) -> None:
         stream = TerminalStringIO()
