@@ -46,6 +46,7 @@ class Footer:
         self._style = style
         self._widgets: list[Widget] = []
         self._height = 0
+        self._footprint_terminal_height: int | None = None
         self._recovery_pending = False
         self._columns = 0
         self._finished = False
@@ -84,13 +85,17 @@ class Footer:
             return
 
         terminal_size = _terminal_size(self._stream)
+        terminal_height = terminal_size.lines
+        geometry_untrusted = self._footprint_is_untrusted(terminal_height)
+        if geometry_untrusted:
+            self._footprint_terminal_height = None
+
         self._columns = terminal_size.columns
         lines = self._view(self._columns)
         if not lines:
             self.clear()
             return
 
-        terminal_height = terminal_size.lines
         lines = self._fit_footer(lines, terminal_height, self._columns)
         if not lines:
             self.clear()
@@ -101,16 +106,29 @@ class Footer:
         normal_bottom = terminal_height - footer_height
         footer_top = normal_bottom + 1
         previous_height = self._height
-        conservative_anchor = self._recovery_pending or previous_height != footer_height
+        if previous_height == 0:
+            self._footprint_terminal_height = terminal_height
+
+        conservative_anchor = (
+            geometry_untrusted
+            or self._recovery_pending
+            or previous_height != footer_height
+        )
         self._height = max(previous_height, footer_height)
         self._recovery_pending = True
 
-        if conservative_anchor:
+        if geometry_untrusted:
+            # Scrolling at the current bottom creates rows that are safe to redraw.
+            self._write_live(reset_scroll_region())
+            self._write_live(cursor_to(terminal_height))
+            self._write_live("\n" * (footer_height + 1))
+        elif conservative_anchor:
             self._write_live("\n" * (footer_height + 1))
         else:
             self._write_live(save_cursor())
 
-        self._clear_previous_footer(terminal_height, previous_height)
+        if not geometry_untrusted:
+            self._clear_previous_footer(terminal_height, previous_height)
         self._write_live(scroll_region(1, normal_bottom))
 
         for index, line in enumerate(lines):
@@ -123,6 +141,7 @@ class Footer:
             self._write_live(restore_cursor())
         self._stream.flush()
         self._height = footer_height
+        self._footprint_terminal_height = terminal_height
         self._recovery_pending = False
 
     def clear(self) -> None:
@@ -136,19 +155,28 @@ class Footer:
 
         terminal_height = _terminal_size(self._stream).lines
         footprint = self._height
+        geometry_untrusted = self._footprint_is_untrusted(terminal_height)
         recover_cursor = self._recovery_pending
+        if geometry_untrusted:
+            self._footprint_terminal_height = None
         self._recovery_pending = True
 
-        if not recover_cursor:
+        if geometry_untrusted:
             self._write_live(save_cursor())
-        self._clear_previous_footer(terminal_height, footprint)
-        if recover_cursor:
-            self._write_live(cursor_to(max(1, terminal_height - footprint)))
-        else:
             self._write_live(reset_scroll_region())
             self._write_live(restore_cursor())
+        else:
+            if not recover_cursor:
+                self._write_live(save_cursor())
+            self._clear_previous_footer(terminal_height, footprint)
+            if recover_cursor:
+                self._write_live(cursor_to(max(1, terminal_height - footprint)))
+            else:
+                self._write_live(reset_scroll_region())
+                self._write_live(restore_cursor())
         self._stream.flush()
         self._height = 0
+        self._footprint_terminal_height = None
         self._recovery_pending = False
 
     def finish(self) -> None:
@@ -172,6 +200,9 @@ class Footer:
         for row in range(footer_top, terminal_height + 1):
             self._write_live(cursor_to(row))
             self._write_live(clear_line())
+
+    def _footprint_is_untrusted(self, terminal_height: int) -> bool:
+        return self._height > 0 and self._footprint_terminal_height != terminal_height
 
     def _write_live(self, text: str) -> None:
         written = self._stream.write(text)

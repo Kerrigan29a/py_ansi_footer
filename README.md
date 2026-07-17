@@ -224,6 +224,19 @@ places the normal-output cursor on the last row above the footer. This keeps
 ordinary output out of the live area, but it does not preserve the exact startup
 cursor position.
 
+`Footer` observes vertical resizing only when `render()` or `clear()` is called.
+After an observed height change, it does not erase rows using the old footer's
+coordinates. A render resets the scrolling margins, moves to the current
+terminal bottom, and scrolls enough blank rows into place before drawing the new
+footer. This preserves ordinary output by moving it toward terminal history,
+but an old footer copy may remain visible there. A clear after resizing resets
+the margins without erasing the uncertain old footprint.
+
+A terminal that changes height and returns to its previous height between two
+library calls is indistinguishable from a terminal that did not resize. The
+library deliberately installs no resize listener and does not inspect terminal
+screen contents.
+
 When the stream is not a TTY, `Footer.render()`, `Footer.clear()`, and
 `Footer.set_title()` do nothing. They do not emit ANSI sequences or final footer
 output.

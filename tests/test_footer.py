@@ -508,6 +508,110 @@ class FooterTests(TestCase):
 
         self.assertEqual(stream.getvalue().count("\n"), 2)
 
+    def test_render_scrolls_from_current_bottom_after_terminal_growth(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Status"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+        resize_start = len(stream.getvalue())
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue()[resize_start:],
+            "\033[r\033[8;1H\n\n\033[1;7r\033[8;1H\r\033[2KStatus\033[7;1H",
+        )
+
+    def test_render_scrolls_from_current_bottom_after_terminal_shrink(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Status"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}):
+            footer.render()
+        resize_start = len(stream.getvalue())
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue()[resize_start:],
+            "\033[r\033[5;1H\n\n\033[1;4r\033[5;1H\r\033[2KStatus\033[4;1H",
+        )
+
+    def test_render_retry_keeps_resized_geometry_untrusted(self) -> None:
+        for failure in ("write", "flush"):
+            with self.subTest(failure=failure):
+                stream = FaultyTerminalStringIO()
+                footer = Footer(stream=stream, clear_on_exit=False)
+                footer.add(LinesWidget(["Status"]))
+
+                with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+                    footer.render()
+
+                if failure == "write":
+                    stream.fail_write_at = stream.write_calls + 2
+                else:
+                    stream.fail_flushes = 1
+
+                with (
+                    patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}),
+                    self.assertRaises(OSError),
+                ):
+                    footer.render()
+
+                retry_start = len(stream.getvalue())
+                with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+                    footer.render()
+
+                self.assertEqual(
+                    stream.getvalue()[retry_start:],
+                    "\033[r\033[5;1H\n\n\033[1;4r\033[5;1H\r\033[2KStatus\033[4;1H",
+                )
+
+    def test_widget_failure_keeps_observed_resize_geometry_untrusted(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["Status"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}),
+            patch.object(widget, "view", side_effect=RuntimeError("view failed")),
+            self.assertRaisesRegex(RuntimeError, "view failed"),
+        ):
+            footer.render()
+
+        retry_start = len(stream.getvalue())
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue()[retry_start:],
+            "\033[r\033[5;1H\n\n\033[1;4r\033[5;1H\r\033[2KStatus\033[4;1H",
+        )
+
+    def test_empty_render_keeps_first_observed_resize_for_clear(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["Status"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        widget.lines = []
+        resize_start = len(stream.getvalue())
+        with patch(
+            "ansi_footer.footer._terminal_size",
+            side_effect=(os.terminal_size((80, 8)), os.terminal_size((80, 5))),
+        ):
+            footer.render()
+
+        self.assertEqual(stream.getvalue()[resize_start:], "\0337\033[r\0338")
+
     def test_render_retries_conservatively_after_same_height_failure(self) -> None:
         stream = FaultyTerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
@@ -645,30 +749,48 @@ class FooterTests(TestCase):
             stream.getvalue().endswith("\0337\033[r\033[5;1H\r\033[2K\033[r\0338")
         )
 
-    def test_clear_handles_terminal_shrinking_below_previous_footer_height(
-        self,
-    ) -> None:
+    def test_clear_after_vertical_resize_does_not_erase_uncertain_rows(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
         footer.add(LinesWidget(["One", "Two", "Three", "Four"]))
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "6"}):
             footer.render()
+        resize_start = len(stream.getvalue())
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "3"}):
             footer.clear()
 
-        self.assertNotIn("\033[0;1H", stream.getvalue())
-        self.assertTrue(
-            stream.getvalue().endswith(
-                "\0337"
-                "\033[r"
-                "\033[1;1H\r\033[2K"
-                "\033[2;1H\r\033[2K"
-                "\033[3;1H\r\033[2K"
-                "\033[r"
-                "\0338"
-            )
-        )
+        self.assertEqual(stream.getvalue()[resize_start:], "\0337\033[r\0338")
+
+    def test_clear_retry_keeps_resized_geometry_untrusted(self) -> None:
+        for failure in ("write", "flush"):
+            with self.subTest(failure=failure):
+                stream = FaultyTerminalStringIO()
+                footer = Footer(stream=stream, clear_on_exit=False)
+                footer.add(LinesWidget(["Status"]))
+
+                with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+                    footer.render()
+
+                if failure == "write":
+                    stream.fail_write_at = stream.write_calls + 2
+                else:
+                    stream.fail_flushes = 1
+
+                with (
+                    patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}),
+                    self.assertRaises(OSError),
+                ):
+                    footer.clear()
+
+                retry_start = len(stream.getvalue())
+                with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+                    footer.clear()
+
+                self.assertEqual(
+                    stream.getvalue()[retry_start:],
+                    "\0337\033[r\0338",
+                )
 
     def test_title_can_be_set_without_occupying_footer_lines(self) -> None:
         stream = TerminalStringIO()
