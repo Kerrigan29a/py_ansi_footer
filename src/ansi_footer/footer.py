@@ -50,7 +50,6 @@ class Footer:
         self._columns = 0
         self._finished = False
         self._title_saved = False
-        self._title_restored = False
         self._is_terminal = _stream_is_terminal(self._stream)
 
     def __enter__(self) -> Self:
@@ -226,10 +225,10 @@ class Footer:
         self._stream.flush()
 
     def _restore_title_if_needed(self) -> None:
-        if self._title_saved and not self._title_restored:
+        if self._title_saved:
             self._stream.write(restore_window_title())
             self._stream.flush()
-            self._title_restored = True
+            self._title_saved = False
 
     def _require_open(self) -> None:
         if self._finished:

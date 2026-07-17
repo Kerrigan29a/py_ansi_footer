@@ -726,6 +726,41 @@ class FooterTests(TestCase):
 
         self.assertTrue(stream.getvalue().endswith("\033[23;2t"))
 
+    def test_title_cycle_restarts_after_cleanup_failure(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+
+        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+            with self.assertRaisesRegex(RuntimeError, "clear failed"):
+                footer.finish()
+
+        footer.set_title("Retrying")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007\033[23;2t"
+            "\033[22;2t\033]2;Retrying\007\033[23;2t",
+        )
+
+    def test_title_restore_is_retried_after_flush_failure(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+        stream.fail_flushes = 1
+
+        with self.assertRaisesRegex(OSError, "flush failed"):
+            footer.finish()
+
+        footer.set_title("Retrying")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007\033[23;2t\033]2;Retrying\007\033[23;2t",
+        )
+
     def test_finish_can_retry_after_cleanup_fails(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream)
