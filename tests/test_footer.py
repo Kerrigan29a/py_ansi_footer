@@ -243,6 +243,128 @@ class FooterTests(TestCase):
         self.assertEqual(stream.getvalue(), "")
         self.assertEqual(footer.columns, 80)
 
+    def test_columns_ignore_failed_widget_view(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}),
+            patch.object(widget, "view", side_effect=RuntimeError("view failed")),
+            self.assertRaisesRegex(RuntimeError, "view failed"),
+        ):
+            footer.render()
+
+        self.assertEqual(footer.columns, 80)
+
+    def test_columns_ignore_failed_live_output_and_commit_retry(self) -> None:
+        for failure in ("write", "flush"):
+            with self.subTest(failure=failure):
+                stream = FaultyTerminalStringIO()
+                footer = Footer(stream=stream, clear_on_exit=False)
+                footer.add(LinesWidget(["Ready"]))
+
+                with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+                    footer.render()
+
+                if failure == "write":
+                    stream.fail_write_at = stream.write_calls + 1
+                else:
+                    stream.fail_flushes = 1
+
+                with (
+                    patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}),
+                    self.assertRaises(OSError),
+                ):
+                    footer.render()
+
+                self.assertEqual(footer.columns, 80)
+
+                with patch.dict(os.environ, {"COLUMNS": "100", "LINES": "5"}):
+                    footer.render()
+
+                self.assertEqual(footer.columns, 100)
+
+    def test_columns_ignore_failed_clear_from_empty_render(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        widget.lines = []
+        with (
+            patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}),
+            patch.object(footer, "clear", side_effect=RuntimeError("clear failed")),
+            self.assertRaisesRegex(RuntimeError, "clear failed"),
+        ):
+            footer.render()
+
+        self.assertEqual(footer.columns, 80)
+
+    def test_columns_commit_successful_empty_render(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        widget.lines = []
+        with patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(footer.columns, 120)
+
+    def test_columns_commit_nonempty_render_hidden_by_fitting(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+        with patch.dict(os.environ, {"COLUMNS": "120", "LINES": "2"}):
+            footer.render()
+
+        self.assertEqual(footer.columns, 120)
+
+    def test_columns_ignore_failed_footer_fitting(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}),
+            patch.object(
+                footer,
+                "_fit_footer",
+                side_effect=RuntimeError("fitting failed"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "fitting failed"),
+        ):
+            footer.render()
+
+        self.assertEqual(footer.columns, 80)
+
+    def test_clear_does_not_change_columns(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Ready"]))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+        with patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}):
+            footer.clear()
+
+        self.assertEqual(footer.columns, 80)
+
     def test_render_is_disabled_when_stream_is_not_a_terminal(self) -> None:
         stream = StringIO()
         footer = Footer(stream=stream, clear_on_exit=False)

@@ -90,15 +90,13 @@ class Footer:
         if geometry_untrusted:
             self._footprint_terminal_height = None
 
-        self._columns = terminal_size.columns
-        lines = self._view(self._columns)
+        columns = terminal_size.columns
+        lines = self._view(columns)
+        if lines:
+            lines = self._fit_footer(lines, terminal_height, columns)
         if not lines:
             self.clear()
-            return
-
-        lines = self._fit_footer(lines, terminal_height, self._columns)
-        if not lines:
-            self.clear()
+            self._columns = columns
             return
 
         footer_height = len(lines)
@@ -143,6 +141,7 @@ class Footer:
         self._height = footer_height
         self._footprint_terminal_height = terminal_height
         self._recovery_pending = False
+        self._columns = columns
 
     def clear(self) -> None:
         if self._finished:
