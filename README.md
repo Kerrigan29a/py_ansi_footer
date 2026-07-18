@@ -256,8 +256,11 @@ support that xterm extension can ignore it.
 
 ## Threading And Output
 
-Built-in widgets guard their state with locks. `update()`, `advance()`, and
-`view()` can be called from different threads.
+Built-in widgets synchronize access to their own mutable state, so `update()`,
+`advance()`, and `view()` may be called from different threads and each
+`view()` observes a complete per-widget state snapshot. `Group.view()` snapshots
+membership, then views group status and each listed child independently; it does
+not provide one atomic snapshot across child widgets.
 
 `Footer` is a terminal writer, not a scheduler. Call `render()`, `clear()`,
 `finish()`, and `set_title()` from one coordinator thread, or guard those calls

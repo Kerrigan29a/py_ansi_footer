@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from typing import Any
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from queue import Empty, Queue
+from threading import Event, current_thread, local
+from typing import Any, Self
 from unicodedata import east_asian_width
 from unittest import TestCase
 from unittest.mock import patch
@@ -57,10 +60,96 @@ NEXT_RUNNING_MARKER = "⠙"
 SUCCESS_MARKER = "✓"
 FAILURE_MARKER = "✗"
 INTERRUPTED_MARKER = "!"
+THREAD_TIMEOUT = 5.0
+HOLDER_PREFIX = "lock-holder"
+WAITER_PREFIX = "lock-waiter"
+ACQUIRED = "acquired"
+ATTEMPTED = "attempted"
+COMPLETED = "completed"
+TIMEOUT = "timeout"
+
+
+class LockProbe:
+    """Expose ordering while delegating synchronization to the widget's lock."""
+
+    def __init__(self, lock: Any) -> None:
+        self._lock = lock
+        self._depth = local()
+        self.holder_signals: Queue[str] = Queue()
+        self.waiter_signals: Queue[str] = Queue()
+        self.release_holder = Event()
+
+    def __enter__(self) -> Self:
+        depth = int(getattr(self._depth, "value", 0))
+        outermost = depth == 0
+        thread_name = current_thread().name
+        holder = outermost and thread_name.startswith(HOLDER_PREFIX)
+        waiter = outermost and thread_name.startswith(WAITER_PREFIX)
+
+        if waiter:
+            self.waiter_signals.put(ATTEMPTED)
+
+        if not self._lock.acquire(timeout=THREAD_TIMEOUT):
+            raise TimeoutError("widget lock acquisition timed out")
+        setattr(self._depth, "value", depth + 1)
+        try:
+            if holder:
+                self.holder_signals.put(ACQUIRED)
+                if not self.release_holder.wait(THREAD_TIMEOUT):
+                    raise TimeoutError("lock holder was not released")
+            elif waiter:
+                self.waiter_signals.put(ACQUIRED)
+        except BaseException:
+            setattr(self._depth, "value", depth)
+            self._lock.release()
+            raise
+        return self
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: object,
+    ) -> None:
+        depth = int(getattr(self._depth, "value", 0))
+        setattr(self._depth, "value", depth - 1)
+        self._lock.release()
+
+    def observe_holder(self, future: Future[Any]) -> None:
+        future.add_done_callback(self._holder_completed)
+
+    def observe_waiter(self, future: Future[Any]) -> None:
+        future.add_done_callback(self._waiter_completed)
+
+    def next_holder_signal(self) -> str:
+        return self._next_signal(self.holder_signals)
+
+    def next_waiter_signal(self) -> str:
+        return self._next_signal(self.waiter_signals)
+
+    def _holder_completed(self, future: Future[Any]) -> None:
+        self.holder_signals.put(COMPLETED)
+
+    def _waiter_completed(self, future: Future[Any]) -> None:
+        self.waiter_signals.put(COMPLETED)
+
+    @staticmethod
+    def _next_signal(signals: Queue[str]) -> str:
+        try:
+            return signals.get(timeout=THREAD_TIMEOUT)
+        except Empty:
+            return TIMEOUT
 
 
 def visible_columns(text: str) -> int:
     return cell_width(text)
+
+
+def future_outcome(future: Future[Any]) -> object:
+    try:
+        return future.result()
+    except BaseException as error:
+        return error
 
 
 class SpyWidget:
@@ -71,6 +160,19 @@ class SpyWidget:
     def view(self, columns: int, style: Style) -> list[str]:
         self.columns.append(columns)
         return self.lines
+
+
+class BlockingWidget:
+    def __init__(self, line: str) -> None:
+        self.line = line
+        self.entered = Event()
+        self.release = Event()
+
+    def view(self, columns: int, style: Style) -> list[str]:
+        self.entered.set()
+        if not self.release.wait(THREAD_TIMEOUT):
+            raise TimeoutError("blocking widget was not released")
+        return [self.line]
 
 
 class EtaSpyWidget(SpyWidget):
@@ -124,6 +226,41 @@ class TextTests(TestCase):
         text.update("Ready")
 
         self.assertEqual(text.view(80, DEFAULT_STYLE), ["Ready"])
+
+    def test_update_linearizes_before_concurrent_view(self) -> None:
+        text = Text("Starting", show_elapsed=False)
+        probe = LockProbe(text._lock)
+
+        with (
+            patch.object(text, "_lock", probe),
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=HOLDER_PREFIX
+            ) as holder_pool,
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=WAITER_PREFIX
+            ) as waiter_pool,
+        ):
+            update = holder_pool.submit(text.update, "Ready")
+            probe.observe_holder(update)
+            try:
+                holder_signal = probe.next_holder_signal()
+                view = waiter_pool.submit(text.view, 80, DEFAULT_STYLE)
+                probe.observe_waiter(view)
+                waiter_signal = probe.next_waiter_signal()
+            finally:
+                probe.release_holder.set()
+
+        update_result = future_outcome(update)
+        rendered = future_outcome(view)
+        waiter_acquired = (
+            probe.next_waiter_signal() if waiter_signal == ATTEMPTED else waiter_signal
+        )
+
+        self.assertEqual(holder_signal, ACQUIRED)
+        self.assertEqual(waiter_signal, ATTEMPTED)
+        self.assertEqual(waiter_acquired, ACQUIRED)
+        self.assertIsNone(update_result)
+        self.assertEqual(rendered, ["Ready"])
 
     def test_view_uses_ellipsis_when_text_exceeds_columns(self) -> None:
         text = Text("Starting", show_elapsed=False)
@@ -828,6 +965,43 @@ class StatusTests(TestCase):
 
         self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{RUNNING_MARKER} Ready"])
 
+    def test_update_linearizes_before_concurrent_finish(self) -> None:
+        status = Status("Starting", show_elapsed=False)
+        probe = LockProbe(status._lock)
+
+        with (
+            patch.object(status, "_lock", probe),
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=HOLDER_PREFIX
+            ) as holder_pool,
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=WAITER_PREFIX
+            ) as waiter_pool,
+        ):
+            update = holder_pool.submit(status.update, "Ready")
+            probe.observe_holder(update)
+            try:
+                holder_signal = probe.next_holder_signal()
+                finish = waiter_pool.submit(status.finish_as_success)
+                probe.observe_waiter(finish)
+                waiter_signal = probe.next_waiter_signal()
+            finally:
+                probe.release_holder.set()
+
+        update_result = future_outcome(update)
+        finish_result = future_outcome(finish)
+        waiter_acquired = (
+            probe.next_waiter_signal() if waiter_signal == ATTEMPTED else waiter_signal
+        )
+
+        self.assertEqual(holder_signal, ACQUIRED)
+        self.assertEqual(waiter_signal, ATTEMPTED)
+        self.assertEqual(waiter_acquired, ACQUIRED)
+        self.assertIsNone(update_result)
+        self.assertIsNone(finish_result)
+        self.assertIs(status.state, StatusState.SUCCESS)
+        self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{SUCCESS_MARKER} Ready"])
+
     def test_finish_as_success_uses_success_marker(self) -> None:
         status = Status("Running", show_elapsed=False)
 
@@ -968,6 +1142,42 @@ class GroupTests(TestCase):
                 "├ Task 1",
                 "╰ Task 2",
             ],
+        )
+
+    def test_group_snapshots_membership_and_views_children_independently(
+        self,
+    ) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        blocking = group.add(BlockingWidget("First"))
+        later = group.add(Text("Before", show_elapsed=False))
+        added = Text("New", show_elapsed=False)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rendered = pool.submit(lambda: group.view(80, DEFAULT_STYLE)[1:])
+            child_entered = blocking.entered.wait(THREAD_TIMEOUT)
+            update = pool.submit(later.update, "After")
+            add = pool.submit(group.add, added)
+            try:
+                _completed, pending = wait(
+                    (update, add),
+                    timeout=THREAD_TIMEOUT,
+                )
+                operations_completed_before_release = not pending
+            finally:
+                blocking.release.set()
+
+        update_result = future_outcome(update)
+        add_result = future_outcome(add)
+        first_view = future_outcome(rendered)
+
+        self.assertTrue(child_entered)
+        self.assertTrue(operations_completed_before_release)
+        self.assertIsNone(update_result)
+        self.assertIs(add_result, added)
+        self.assertEqual(first_view, ["├ First", "╰ After"])
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE)[1:],
+            ["├ First", "├ After", "╰ New"],
         )
 
     def test_group_uses_supplied_style_tree_prefixes(self) -> None:
@@ -1510,6 +1720,81 @@ class ProgressTests(TestCase):
         self.assertEqual(
             progress.view(visible_columns(expected), ASCII_STYLE), [expected]
         )
+
+    def test_finish_linearizes_before_concurrent_advance(self) -> None:
+        progress = Progress(show_elapsed=False, show_eta=False, total=10)
+        probe = LockProbe(progress._lock)
+
+        with (
+            patch.object(progress, "_lock", probe),
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=HOLDER_PREFIX
+            ) as holder_pool,
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=WAITER_PREFIX
+            ) as waiter_pool,
+        ):
+            finish = holder_pool.submit(progress.finish_as_success)
+            probe.observe_holder(finish)
+            try:
+                holder_signal = probe.next_holder_signal()
+                advance = waiter_pool.submit(progress.advance)
+                probe.observe_waiter(advance)
+                waiter_signal = probe.next_waiter_signal()
+            finally:
+                probe.release_holder.set()
+
+        finish_result = future_outcome(finish)
+        advance_error = future_outcome(advance)
+        waiter_acquired = (
+            probe.next_waiter_signal() if waiter_signal == ATTEMPTED else waiter_signal
+        )
+
+        self.assertEqual(holder_signal, ACQUIRED)
+        self.assertEqual(waiter_signal, ATTEMPTED)
+        self.assertEqual(waiter_acquired, ACQUIRED)
+        self.assertIsNone(finish_result)
+        self.assertIsInstance(advance_error, RuntimeError)
+        self.assertEqual(progress.current, 0)
+        self.assertIs(progress.state, StatusState.SUCCESS)
+
+    def test_view_linearizes_between_two_advances(self) -> None:
+        progress = Progress(show_elapsed=False, show_eta=False, total=10)
+        probe = LockProbe(progress._lock)
+
+        with (
+            patch.object(progress, "_lock", probe),
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=HOLDER_PREFIX
+            ) as holder_pool,
+            ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=WAITER_PREFIX
+            ) as waiter_pool,
+        ):
+            first_advance = holder_pool.submit(progress.advance)
+            probe.observe_holder(first_advance)
+            try:
+                holder_signal = probe.next_holder_signal()
+                view = waiter_pool.submit(progress.view, 20, ASCII_STYLE)
+                probe.observe_waiter(view)
+                waiter_signal = probe.next_waiter_signal()
+            finally:
+                probe.release_holder.set()
+
+        first_result = future_outcome(first_advance)
+        intermediate_view = future_outcome(view)
+        waiter_acquired = (
+            probe.next_waiter_signal() if waiter_signal == ATTEMPTED else waiter_signal
+        )
+        second_result = progress.advance()
+
+        self.assertEqual(holder_signal, ACQUIRED)
+        self.assertEqual(waiter_signal, ATTEMPTED)
+        self.assertEqual(waiter_acquired, ACQUIRED)
+        self.assertIsNone(first_result)
+        self.assertIsNone(second_result)
+        self.assertEqual(intermediate_view, ["[#>----------]  1/10"])
+        self.assertEqual(progress.current, 2)
 
     def test_update_rejects_non_integer_progress(self) -> None:
         progress = Progress(show_elapsed=False, show_eta=False, total=10)
