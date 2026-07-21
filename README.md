@@ -415,6 +415,15 @@ needs terminal styling.
 of complete SGR formatting sequences. Other CSI commands, every OSC command,
 plain text mixed into a wrapper, and incomplete sequences raise `ValueError`.
 
+Formatting is local to the Segment's own text. When a formatted Segment does
+not end with a full SGR reset, rendering appends `ESC[0m`. A wrapper that already
+ends with `ESC[m` or `ESC[0m` is unchanged. Do not use an empty or prefix-only
+Segment as an open formatting control for later content.
+
+The conservative full reset can clear formatting established outside the
+Segment. The library cannot restore unknown outer terminal state because it
+does not model that state.
+
 The library does not validate unrelated control characters. Callers remain
 responsible for keeping widget content compatible with the footer. Tabs,
 newlines, carriage returns, BEL, and similar controls can break the

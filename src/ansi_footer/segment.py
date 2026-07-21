@@ -44,7 +44,7 @@ class Segment:
     def render(self) -> str:
         if not self.prefix and not self.suffix:
             return self.text
-        return f"{self.prefix}{self.text}{self.suffix}"
+        return contain_sgr(f"{self.prefix}{self.text}{self.suffix}")
 
     def repeat(self, count: int) -> str:
         if count <= 0:
@@ -52,7 +52,7 @@ class Segment:
         text = self.text * count
         if not self.prefix and not self.suffix:
             return text
-        return f"{self.prefix}{text}{self.suffix}"
+        return contain_sgr(f"{self.prefix}{text}{self.suffix}")
 
     def with_format(self, prefix: str = "", suffix: str = "") -> Self:
         return replace(self, prefix=prefix, suffix=suffix)

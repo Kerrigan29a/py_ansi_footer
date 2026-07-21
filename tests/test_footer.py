@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from ansi_footer import DEFAULT_STYLE, Footer, StatusStyle, Style, Segment
 from ansi_footer.ansi import reset_scroll_region, restore_cursor, save_cursor
-from ansi_footer.widgets import Status
+from ansi_footer.widgets import Status, Text
 
 
 class LinesWidget:
@@ -217,6 +217,20 @@ class FooterTests(TestCase):
             stream.getvalue(), "\n\n\033[1;4r\033[5;1H\r\033[2K⠋ Ready\033[4;1H"
         )
         self.assertEqual(footer.columns, 80)
+
+    def test_render_contains_open_segment_format_before_terminal_controls(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Text(Segment("Ready", prefix="\033[31m"), show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertTrue(
+            stream.getvalue().endswith("\r\033[2K\033[31mReady\033[0m\033[4;1H")
+        )
 
     def test_render_draws_widgets_in_added_order_from_top_to_bottom(self) -> None:
         stream = TerminalStringIO()
@@ -1546,6 +1560,16 @@ class FooterTests(TestCase):
 
         self.assertEqual(widget.columns, [80])
         self.assertEqual(footer.columns, 0)
+
+    def test_finish_contains_open_segment_format_before_final_newline(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Text(Segment("Ready", prefix="\033[31m"), show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.finish()
+
+        self.assertEqual(stream.getvalue(), "\n\033[31mReady\033[0m\n")
 
     def test_finish_detaches_live_footer_when_geometry_is_unavailable(self) -> None:
         stream = CursorTrackingTerminalStringIO()

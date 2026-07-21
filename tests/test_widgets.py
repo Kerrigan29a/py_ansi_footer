@@ -289,6 +289,11 @@ class TextTests(TestCase):
 
         self.assertEqual(text.view(5, DEFAULT_STYLE), ["\033[1mReady\033[0m"])
 
+    def test_untruncated_text_contains_open_segment_format(self) -> None:
+        text = Text(Segment("Ready", prefix="\033[31m"), show_elapsed=False)
+
+        self.assertEqual(text.view(5, DEFAULT_STYLE), ["\033[31mReady\033[0m"])
+
     def test_update_measures_formatted_segment(self) -> None:
         text = Text("Starting", show_elapsed=False)
 
@@ -460,19 +465,57 @@ class StyleTests(TestCase):
         self.assertEqual(Segment("Ready").render(), "Ready")
 
     def test_segment_accepts_complete_sgr_wrappers(self) -> None:
-        wrappers = (
-            "",
-            "\033[m",
-            "\033[1m\033[38;5;160m",
-            "\033[38;2;10;20;30m",
-            "\033[38:2::10:20:30m",
-            "\x9b31m",
+        cases = (
+            ("", "Ready"),
+            ("\033[m", "\033[mReady\033[m"),
+            (
+                "\033[1m\033[38;5;160m",
+                "\033[1m\033[38;5;160mReady\033[1m\033[38;5;160m\033[0m",
+            ),
+            (
+                "\033[38;2;10;20;30m",
+                "\033[38;2;10;20;30mReady\033[38;2;10;20;30m\033[0m",
+            ),
+            (
+                "\033[38:2::10:20:30m",
+                "\033[38:2::10:20:30mReady\033[38:2::10:20:30m\033[0m",
+            ),
+            ("\x9b31m", "\x9b31mReady\x9b31m\033[0m"),
         )
 
-        for wrapper in wrappers:
+        for wrapper, expected in cases:
             with self.subTest(wrapper=wrapper):
                 segment = Segment("Ready", prefix=wrapper, suffix=wrapper)
-                self.assertEqual(segment.render(), f"{wrapper}Ready{wrapper}")
+                self.assertEqual(segment.render(), expected)
+
+    def test_segment_contains_format_without_full_reset(self) -> None:
+        cases = (
+            (
+                Segment("Ready", prefix="\033[31m"),
+                "\033[31mReady\033[0m",
+            ),
+            (
+                Segment("Ready", suffix="\033[31m"),
+                "Ready\033[31m\033[0m",
+            ),
+            (
+                Segment("Ready", prefix="\033[1m", suffix="\033[22m"),
+                "\033[1mReady\033[22m\033[0m",
+            ),
+        )
+
+        for segment, expected in cases:
+            with self.subTest(segment=segment):
+                self.assertEqual(segment.render(), expected)
+
+    def test_segment_repeat_contains_format_without_full_reset(self) -> None:
+        segment = Segment("#", prefix="\033[31m")
+        closed = Segment("#", prefix="\033[31m", suffix="\033[0m")
+
+        self.assertEqual(segment.repeat(3), "\033[31m###\033[0m")
+        self.assertEqual(closed.repeat(3), "\033[31m###\033[0m")
+        self.assertEqual(Segment("#").repeat(3), "###")
+        self.assertEqual(segment.repeat(0), "")
 
     def test_segment_rejects_ansi_control_introducers_in_text(self) -> None:
         introducers = ("\033", "\x90", "\x98", "\x9b", "\x9d", "\x9e", "\x9f")
@@ -913,6 +956,14 @@ class StatusTests(TestCase):
         self.assertIs(status.state, StatusState.RUNNING)
         self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{RUNNING_MARKER} Starting"])
 
+    def test_status_contains_open_content_format_before_elapsed_suffix(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
+            status = Status(Segment("Ready", prefix="\033[31m"))
+            rendered = status.view(30, DEFAULT_STYLE)[0]
+
+        self.assertIn("\033[31mReady\033[0m", rendered)
+        self.assertLess(rendered.index("\033[0m"), rendered.index("00:00:05"))
+
     def test_running_status_marker_advances_on_each_view(self) -> None:
         status = Status("Starting", show_elapsed=False)
 
@@ -1142,6 +1193,20 @@ class GroupTests(TestCase):
                 "├ Task 1",
                 "╰ Task 2",
             ],
+        )
+
+    def test_group_child_contains_open_segment_format(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(
+            Text(
+                Segment("Task", prefix="\033[31m"),
+                show_elapsed=False,
+            )
+        )
+
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE),
+            ["⠋ Tasks", "╰ \033[31mTask\033[0m"],
         )
 
     def test_group_snapshots_membership_and_views_children_independently(
@@ -1889,6 +1954,22 @@ class ProgressTests(TestCase):
         self.assertEqual(
             progress.view(visible_columns(expected), ASCII_STYLE), [expected]
         )
+
+    def test_progress_contains_open_label_and_unit_formats(self) -> None:
+        progress = Progress(
+            label=Segment("Download", prefix="\033[31m"),
+            unit=Segment("bytes", prefix="\033[34m"),
+            total=10,
+            current=5,
+            show_percent=True,
+            show_eta=False,
+            show_elapsed=False,
+        )
+
+        rendered = progress.view(80, ASCII_STYLE)[0]
+
+        self.assertIn("\033[31mDownload\033[0m [", rendered)
+        self.assertIn("\033[34mbytes\033[0m  50%", rendered)
 
     def test_progress_clamps_output_to_columns(self) -> None:
         progress = Progress(
