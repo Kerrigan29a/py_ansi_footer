@@ -11,6 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from ansi_footer import DEFAULT_STYLE, Footer, StatusStyle, Style, Segment
+from ansi_footer._windows_console import is_windows_console_input
 from ansi_footer.ansi import reset_scroll_region, restore_cursor, save_cursor
 from ansi_footer.widgets import Status, Text
 
@@ -144,13 +145,18 @@ class FakeKernel32:
         mode: int,
         get_console_mode_result: bool = True,
         set_console_mode_result: bool = True,
+        get_input_events_result: bool = True,
     ) -> None:
         self.mode = mode
         self.get_console_mode_result = get_console_mode_result
         self.set_console_mode_result = set_console_mode_result
+        self.get_input_events_result = get_input_events_result
         self.set_modes: list[tuple[int, int]] = []
         self.GetConsoleMode = FakeWinFunction(self._get_console_mode)
         self.SetConsoleMode = FakeWinFunction(self._set_console_mode)
+        self.GetNumberOfConsoleInputEvents = FakeWinFunction(
+            self._get_number_of_console_input_events
+        )
 
     def _get_console_mode(self, handle: int, mode: Any) -> bool:
         if hasattr(mode, "value"):
@@ -160,6 +166,13 @@ class FakeKernel32:
     def _set_console_mode(self, handle: int, mode: int) -> bool:
         self.set_modes.append((handle, mode))
         return self.set_console_mode_result
+
+    def _get_number_of_console_input_events(
+        self,
+        handle: int,
+        event_count: Any,
+    ) -> bool:
+        return self.get_input_events_result
 
 
 class FakeCtypes(ModuleType):
@@ -191,6 +204,70 @@ class FakeMsvcrt(ModuleType):
 
     def get_osfhandle(self, fileno: int) -> int:
         return self._handle
+
+
+class WindowsConsoleTests(TestCase):
+    def test_console_input_accepts_verified_handle_with_no_pending_events(
+        self,
+    ) -> None:
+        stream = FilenoStringIO(123)
+        kernel32 = FakeKernel32(mode=0)
+        fake_ctypes = FakeCtypes(kernel32)
+
+        with patch.dict(
+            sys.modules,
+            {
+                "ctypes": fake_ctypes,
+                "msvcrt": FakeMsvcrt(handle=456),
+            },
+        ):
+            self.assertTrue(is_windows_console_input(stream))
+
+        self.assertEqual(len(kernel32.GetNumberOfConsoleInputEvents.calls), 1)
+        self.assertEqual(kernel32.GetNumberOfConsoleInputEvents.calls[0][0], 456)
+        self.assertEqual(
+            kernel32.GetNumberOfConsoleInputEvents.argtypes,
+            (fake_ctypes.wintypes.HANDLE, fake_ctypes.wintypes.LPDWORD),
+        )
+        self.assertIs(
+            kernel32.GetNumberOfConsoleInputEvents.restype,
+            fake_ctypes.wintypes.BOOL,
+        )
+
+    def test_console_input_rejects_non_input_console_handles(self) -> None:
+        stream = FilenoStringIO(123)
+
+        for source, handle in (("NUL-like", 456), ("console output", 789)):
+            with self.subTest(source=source):
+                kernel32 = FakeKernel32(mode=0, get_input_events_result=False)
+                with patch.dict(
+                    sys.modules,
+                    {
+                        "ctypes": FakeCtypes(kernel32),
+                        "msvcrt": FakeMsvcrt(handle=handle),
+                    },
+                ):
+                    self.assertFalse(is_windows_console_input(stream))
+
+    def test_console_input_rejects_unavailable_capability_api(self) -> None:
+        kernel32 = FakeKernel32(mode=0)
+        del kernel32.GetNumberOfConsoleInputEvents
+
+        with patch.dict(
+            sys.modules,
+            {
+                "ctypes": FakeCtypes(kernel32),
+                "msvcrt": FakeMsvcrt(handle=456),
+            },
+        ):
+            self.assertFalse(is_windows_console_input(FilenoStringIO(123)))
+
+    def test_console_input_rejects_stream_without_descriptor(self) -> None:
+        with patch(
+            "ansi_footer._windows_console._import_windows_console_modules",
+            return_value=(FakeCtypes(FakeKernel32(mode=0)), FakeMsvcrt(456), object()),
+        ):
+            self.assertFalse(is_windows_console_input(StringIO()))
 
 
 class FooterTests(TestCase):

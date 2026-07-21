@@ -191,6 +191,78 @@ class TerminalTests(TestCase):
 
         read_posix_response.assert_not_called()
 
+    def test_windows_background_query_rejects_unverified_input_before_writing(
+        self,
+    ) -> None:
+        input_stream = cast(TextIO, FilenoStream(7))
+        output = Mock()
+
+        with (
+            patch("ansi_footer.terminal.sys.platform", "win32"),
+            patch("ansi_footer.terminal._streams_are_terminals", return_value=True),
+            patch(
+                "ansi_footer.terminal.is_windows_console_input",
+                return_value=False,
+            ) as is_console_input,
+            patch(
+                "ansi_footer.terminal._read_windows_response"
+            ) as read_windows_response,
+        ):
+            self.assertIsNone(
+                _read_background_response(2, input_stream, cast(TextIO, output))
+            )
+
+        is_console_input.assert_called_once_with(input_stream)
+        read_windows_response.assert_not_called()
+        output.write.assert_not_called()
+
+    def test_windows_background_query_uses_reader_for_verified_input(self) -> None:
+        input_stream = cast(TextIO, FilenoStream(7))
+        output = cast(TextIO, Mock())
+        response = "\033]11;rgb:0000/0000/0000\007"
+
+        with (
+            patch("ansi_footer.terminal.sys.platform", "win32"),
+            patch("ansi_footer.terminal._streams_are_terminals", return_value=True),
+            patch(
+                "ansi_footer.terminal.is_windows_console_input",
+                return_value=True,
+            ) as is_console_input,
+            patch(
+                "ansi_footer.terminal._read_windows_response",
+                return_value=response,
+            ) as read_windows_response,
+        ):
+            self.assertEqual(
+                _read_background_response(2, input_stream, output),
+                response,
+            )
+
+        is_console_input.assert_called_once_with(input_stream)
+        read_windows_response.assert_called_once_with(2, output)
+
+    def test_posix_background_query_does_not_use_windows_input_check(self) -> None:
+        input_stream = cast(TextIO, FilenoStream(3))
+        output = cast(TextIO, FilenoStream(4))
+        response = "\033]11;rgb:0000/0000/0000\007"
+
+        with (
+            patch("ansi_footer.terminal.sys.platform", "linux"),
+            patch("ansi_footer.terminal._streams_are_terminals", return_value=True),
+            patch("ansi_footer.terminal.is_windows_console_input") as is_console_input,
+            patch(
+                "ansi_footer.terminal._read_posix_response",
+                return_value=response,
+            ) as read_posix_response,
+        ):
+            self.assertEqual(
+                _read_background_response(2, input_stream, output),
+                response,
+            )
+
+        is_console_input.assert_not_called()
+        read_posix_response.assert_called_once_with(2, input_stream, output)
+
     def test_posix_response_reader_raises_when_ctrl_c_is_read(self) -> None:
         with (
             patch("select.select", return_value=([0], [], [])),

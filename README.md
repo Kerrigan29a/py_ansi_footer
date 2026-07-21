@@ -372,6 +372,13 @@ returns an unsupported response, the function returns `fallback`.
 query. Pressing Ctrl-C during the probe restores the terminal input mode and
 raises `KeyboardInterrupt`.
 
+On Windows, the selected input stream must resolve to a console input-buffer
+handle because the underlying reader consumes process console input. Streams
+such as `NUL`, console output handles, and handles that cannot be verified return
+`fallback` before the query is sent. Wrappers, duplicate descriptors, and
+reopened `CONIN$` handles remain supported when Windows verifies their handles
+as console input buffers.
+
 The probe completes positive short writes from the reported offset. Invalid
 write counts and expected terminal write failures use `fallback`.
 

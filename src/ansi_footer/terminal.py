@@ -9,6 +9,7 @@ from typing import TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
 from ansi_footer._terminal_io import _write_bytes, _write_text
+from ansi_footer._windows_console import is_windows_console_input
 
 _BACKGROUND_QUERY = "\033]11;?\007"
 _CTRL_C_BYTE = b"\x03"
@@ -41,6 +42,11 @@ def has_dark_background(
     By default the query reads from `sys.stdin` and writes to `sys.stdout`.
     Pass the same output stream that Footer will render to when using a
     different output stream.
+
+    On Windows, the selected input stream must resolve to a console input-buffer
+    handle because the underlying reader consumes process console input. A
+    non-console or unverifiable input stream returns `fallback` without sending
+    the query.
 
     If the input or output stream is not interactive, the terminal does not
     answer in time, or the response cannot be parsed, `fallback` is returned.
@@ -83,6 +89,8 @@ def _read_background_response(
     if not _streams_are_terminals(input_stream, output):
         return None
     if sys.platform == "win32":
+        if not is_windows_console_input(input_stream):
+            return None
         return _read_windows_response(timeout, output)
     return _read_posix_response(timeout, input_stream, output)
 
