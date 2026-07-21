@@ -25,7 +25,7 @@ from ansi_footer._windows_console import enable_windows_virtual_terminal
 
 _MIN_NORMAL_OUTPUT_LINES = 2
 _LIVE_AREA_TOO_TALL_MESSAGE = "Live footer cannot be shown; enlarge terminal"
-_FALLBACK_TERMINAL_SIZE = os.terminal_size((80, 24))
+_FALLBACK_TEXT_WIDTH = 80
 
 
 class _TitlePhase(Enum):
@@ -33,6 +33,13 @@ class _TitlePhase(Enum):
     ACTIVE = auto()
     RESTORE_AMBIGUOUS = auto()
     RESTORE_FLUSH_PENDING = auto()
+
+
+class _DetachPhase(Enum):
+    INACTIVE = auto()
+    RESTORE_BEFORE_RESTART = auto()
+    RESTORE_PENDING = auto()
+    FLUSH_PENDING = auto()
 
 
 class Widget(Protocol):
@@ -62,6 +69,7 @@ class Footer:
         self._final_output_started = False
         self._final_output_flush_pending = False
         self._title_phase = _TitlePhase.INACTIVE
+        self._detach_phase = _DetachPhase.INACTIVE
         self._is_terminal = _stream_is_terminal(self._stream)
 
     def __enter__(self) -> Self:
@@ -101,6 +109,13 @@ class Footer:
             return
 
         terminal_size = _terminal_size(self._stream)
+        if terminal_size is None:
+            if self._detach_phase is not _DetachPhase.INACTIVE or self._height:
+                self._detach_footer()
+            return
+        if self._detach_phase is not _DetachPhase.INACTIVE:
+            self._detach_footer()
+
         terminal_height = terminal_size.lines
         geometry_untrusted = self._footprint_is_untrusted(terminal_height)
         if geometry_untrusted:
@@ -140,6 +155,7 @@ class Footer:
             self._write("\n" * (footer_height + 1))
         else:
             self._write(save_cursor())
+            self._detach_phase = _DetachPhase.RESTORE_BEFORE_RESTART
 
         if not geometry_untrusted:
             self._clear_previous_footer(terminal_height, previous_height)
@@ -153,6 +169,7 @@ class Footer:
             self._write(cursor_to(normal_bottom))
         else:
             self._write(restore_cursor())
+            self._detach_phase = _DetachPhase.INACTIVE
         self._stream.flush()
         self._height = footer_height
         self._footprint_terminal_height = terminal_height
@@ -165,34 +182,43 @@ class Footer:
         if not self._is_terminal:
             return
 
+        if self._detach_phase is not _DetachPhase.INACTIVE:
+            self._detach_footer()
+            return
+
         if self._height == 0:
             return
 
-        terminal_height = _terminal_size(self._stream).lines
+        terminal_size = _terminal_size(self._stream)
+        if terminal_size is None:
+            self._detach_footer()
+            return
+
+        terminal_height = terminal_size.lines
         footprint = self._height
         geometry_untrusted = self._footprint_is_untrusted(terminal_height)
         recover_cursor = self._recovery_pending
         if geometry_untrusted:
-            self._footprint_terminal_height = None
-        self._recovery_pending = True
+            self._detach_footer()
+            return
 
-        if geometry_untrusted:
+        self._recovery_pending = True
+        if not recover_cursor:
             self._write(save_cursor())
-            self._write(reset_scroll_region())
-            self._write(restore_cursor())
+            self._detach_phase = _DetachPhase.RESTORE_BEFORE_RESTART
+        self._clear_previous_footer(terminal_height, footprint)
+        if recover_cursor:
+            self._write(cursor_to(max(1, terminal_height - footprint)))
         else:
-            if not recover_cursor:
-                self._write(save_cursor())
-            self._clear_previous_footer(terminal_height, footprint)
-            if recover_cursor:
-                self._write(cursor_to(max(1, terminal_height - footprint)))
-            else:
-                self._write(reset_scroll_region())
-                self._write(restore_cursor())
+            self._write(reset_scroll_region())
+            self._detach_phase = _DetachPhase.RESTORE_PENDING
+            self._write(restore_cursor())
+            self._detach_phase = _DetachPhase.FLUSH_PENDING
         self._stream.flush()
         self._height = 0
         self._footprint_terminal_height = None
         self._recovery_pending = False
+        self._detach_phase = _DetachPhase.INACTIVE
 
     def finish(self) -> None:
         if self._finished:
@@ -218,6 +244,30 @@ class Footer:
 
     def _footprint_is_untrusted(self, terminal_height: int) -> bool:
         return self._height > 0 and self._footprint_terminal_height != terminal_height
+
+    def _detach_footer(self) -> None:
+        self._footprint_terminal_height = None
+        self._recovery_pending = True
+
+        if self._detach_phase is _DetachPhase.RESTORE_BEFORE_RESTART:
+            self._write(restore_cursor())
+            self._detach_phase = _DetachPhase.INACTIVE
+
+        if self._detach_phase is _DetachPhase.INACTIVE:
+            self._write(save_cursor())
+            self._detach_phase = _DetachPhase.RESTORE_BEFORE_RESTART
+            self._write(reset_scroll_region())
+            self._detach_phase = _DetachPhase.RESTORE_PENDING
+
+        if self._detach_phase is _DetachPhase.RESTORE_PENDING:
+            self._write(restore_cursor())
+            self._detach_phase = _DetachPhase.FLUSH_PENDING
+
+        self._stream.flush()
+        self._height = 0
+        self._footprint_terminal_height = None
+        self._recovery_pending = False
+        self._detach_phase = _DetachPhase.INACTIVE
 
     def _write(self, text: str) -> None:
         _write_text(self._stream, text)
@@ -257,7 +307,8 @@ class Footer:
     def _write_final_output(self) -> None:
         lines: list[str] | None = None
         if not self._final_output_started:
-            columns = _terminal_size(self._stream).columns
+            dimensions = _terminal_dimensions(self._stream)
+            columns = dimensions.columns or self._columns or _FALLBACK_TEXT_WIDTH
             lines = self._view(columns)
 
         self.clear()
@@ -299,7 +350,14 @@ def _fit_line(line: str, columns: int, style: Style) -> str:
     return fit_text(line, columns, ellipsis=style.ellipsis)
 
 
-def _terminal_size(stream: TextIO) -> os.terminal_size:
+def _terminal_size(stream: TextIO) -> os.terminal_size | None:
+    dimensions = _terminal_dimensions(stream)
+    if not dimensions.columns or not dimensions.lines:
+        return None
+    return dimensions
+
+
+def _terminal_dimensions(stream: TextIO) -> os.terminal_size:
     columns = _positive_int_env("COLUMNS")
     lines = _positive_int_env("LINES")
 
@@ -309,12 +367,12 @@ def _terminal_size(stream: TextIO) -> os.terminal_size:
     try:
         stream_size = os.get_terminal_size(stream.fileno())
     except (AttributeError, OSError, ValueError):
-        stream_size = _FALLBACK_TERMINAL_SIZE
+        return os.terminal_size((columns, lines))
 
     return os.terminal_size(
         (
-            columns or stream_size.columns or _FALLBACK_TERMINAL_SIZE.columns,
-            lines or stream_size.lines or _FALLBACK_TERMINAL_SIZE.lines,
+            columns or max(0, stream_size.columns),
+            lines or max(0, stream_size.lines),
         )
     )
 

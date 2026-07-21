@@ -237,13 +237,27 @@ library calls is indistinguishable from a terminal that did not resize. The
 library deliberately installs no resize listener and does not inspect terminal
 screen contents.
 
+Live rendering requires a complete positive terminal width and height. Footer
+combines explicit `COLUMNS` and `LINES` values with dimensions reported by the
+selected stream, but it does not replace missing dimensions with a guessed
+80x24 screen. If complete geometry is unavailable before the first render,
+`Footer.render()` emits nothing and does not invoke widget views.
+
+If geometry becomes unavailable after a footer was drawn, Footer abandons that
+footprint without addressing its uncertain rows. It preserves the cursor and
+resets the scrolling margins, so an old footer copy may remain as ordinary
+terminal history. A later render with complete geometry anchors a fresh footer.
+Interrupted detachment remembers whether it must restore before restarting,
+restore after a completed reset, or only retry a flush.
+
 When the stream is not a TTY, `Footer.render()`, `Footer.clear()`, and
 `Footer.set_title()` do nothing. They do not emit ANSI sequences or final footer
 output.
 
 `Footer.columns` exposes the terminal width observed during the last successful
 render. It is `0` before the first successful render and remains `0` when output
-is disabled because the stream is not a TTY.
+is disabled because the stream is not a TTY. A render skipped because geometry
+is incomplete does not replace the last successful value.
 
 If widget output would leave fewer than two terminal rows for normal output,
 `Footer` renders a one-line warning footer. If the terminal is too short for two
@@ -268,6 +282,13 @@ prefix. The original error propagates, and the snapshot may remain truncated.
 The Footer stays open until cleanup succeeds; a later `finish()` still clears
 live output rendered in the meantime, retries a flush known to follow a complete
 write, and restores the title.
+
+Normal final output needs a formatting width but does not use terminal rows. If
+complete geometry is unavailable, `clear_on_exit=False` uses a currently known
+positive width, then the width from the last successful render, and finally 80
+columns. The final fallback only formats normal text. It is never used for
+footer fitting, cursor addressing, scrolling margins, clearing, or
+`Footer.columns`.
 
 A title restore whose complete write was confirmed is not sent again after
 flush failure; only the flush is retried. If the restore write itself raises,
