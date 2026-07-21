@@ -8,6 +8,7 @@ from types import ModuleType
 from typing import TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
+from ansi_footer._terminal_io import _write_bytes, _write_text
 
 _BACKGROUND_QUERY = "\033]11;?\007"
 _CTRL_C_BYTE = b"\x03"
@@ -133,7 +134,7 @@ def _read_posix_response(
     try:
         try:
             tty.setraw(input_fd)
-            os.write(output_fd, _BACKGROUND_QUERY.encode())
+            _write_bytes(output_fd, _BACKGROUND_QUERY.encode())
             return _read_posix_response_bytes(input_fd, timeout)
         except (OSError, ValueError):
             return None
@@ -181,7 +182,7 @@ def _read_windows_response(timeout: float, output: TextIO) -> str | None:
         return None
 
     try:
-        output.write(_BACKGROUND_QUERY)
+        _write_text(output, _BACKGROUND_QUERY)
         output.flush()
         return _read_windows_response_characters(msvcrt, timeout)
     except (OSError, ValueError):

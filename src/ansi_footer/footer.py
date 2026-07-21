@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from enum import Enum, auto
 import os
 import sys
 from types import TracebackType
 from typing import Protocol, Self, TextIO, TypeVar
 
+from ansi_footer._terminal_io import _write_text
 from ansi_footer.ansi import (
     clear_line,
     cursor_to,
@@ -24,6 +26,13 @@ from ansi_footer._windows_console import enable_windows_virtual_terminal
 _MIN_NORMAL_OUTPUT_LINES = 2
 _LIVE_AREA_TOO_TALL_MESSAGE = "Live footer cannot be shown; enlarge terminal"
 _FALLBACK_TERMINAL_SIZE = os.terminal_size((80, 24))
+
+
+class _TitlePhase(Enum):
+    INACTIVE = auto()
+    ACTIVE = auto()
+    RESTORE_AMBIGUOUS = auto()
+    RESTORE_FLUSH_PENDING = auto()
 
 
 class Widget(Protocol):
@@ -50,7 +59,9 @@ class Footer:
         self._recovery_pending = False
         self._columns = 0
         self._finished = False
-        self._title_saved = False
+        self._final_output_started = False
+        self._final_output_flush_pending = False
+        self._title_phase = _TitlePhase.INACTIVE
         self._is_terminal = _stream_is_terminal(self._stream)
 
     def __enter__(self) -> Self:
@@ -73,10 +84,15 @@ class Footer:
         self._require_open()
         if not self._is_terminal:
             return
-        if not self._title_saved:
-            self._stream.write(save_window_title())
-            self._title_saved = True
-        self._stream.write(window_title(title))
+        if self._title_phase in (
+            _TitlePhase.RESTORE_AMBIGUOUS,
+            _TitlePhase.RESTORE_FLUSH_PENDING,
+        ):
+            self._restore_title_if_needed()
+        if self._title_phase is _TitlePhase.INACTIVE:
+            self._write(save_window_title())
+            self._title_phase = _TitlePhase.ACTIVE
+        self._write(window_title(title))
         self._stream.flush()
 
     def render(self) -> None:
@@ -117,26 +133,26 @@ class Footer:
 
         if geometry_untrusted:
             # Scrolling at the current bottom creates rows that are safe to redraw.
-            self._write_live(reset_scroll_region())
-            self._write_live(cursor_to(terminal_height))
-            self._write_live("\n" * (footer_height + 1))
+            self._write(reset_scroll_region())
+            self._write(cursor_to(terminal_height))
+            self._write("\n" * (footer_height + 1))
         elif conservative_anchor:
-            self._write_live("\n" * (footer_height + 1))
+            self._write("\n" * (footer_height + 1))
         else:
-            self._write_live(save_cursor())
+            self._write(save_cursor())
 
         if not geometry_untrusted:
             self._clear_previous_footer(terminal_height, previous_height)
-        self._write_live(scroll_region(1, normal_bottom))
+        self._write(scroll_region(1, normal_bottom))
 
         for index, line in enumerate(lines):
-            self._write_live(cursor_to(footer_top + index))
-            self._write_live(f"{clear_line()}{line}")
+            self._write(cursor_to(footer_top + index))
+            self._write(f"{clear_line()}{line}")
 
         if conservative_anchor:
-            self._write_live(cursor_to(normal_bottom))
+            self._write(cursor_to(normal_bottom))
         else:
-            self._write_live(restore_cursor())
+            self._write(restore_cursor())
         self._stream.flush()
         self._height = footer_height
         self._footprint_terminal_height = terminal_height
@@ -161,18 +177,18 @@ class Footer:
         self._recovery_pending = True
 
         if geometry_untrusted:
-            self._write_live(save_cursor())
-            self._write_live(reset_scroll_region())
-            self._write_live(restore_cursor())
+            self._write(save_cursor())
+            self._write(reset_scroll_region())
+            self._write(restore_cursor())
         else:
             if not recover_cursor:
-                self._write_live(save_cursor())
+                self._write(save_cursor())
             self._clear_previous_footer(terminal_height, footprint)
             if recover_cursor:
-                self._write_live(cursor_to(max(1, terminal_height - footprint)))
+                self._write(cursor_to(max(1, terminal_height - footprint)))
             else:
-                self._write_live(reset_scroll_region())
-                self._write_live(restore_cursor())
+                self._write(reset_scroll_region())
+                self._write(restore_cursor())
         self._stream.flush()
         self._height = 0
         self._footprint_terminal_height = None
@@ -195,21 +211,16 @@ class Footer:
             return
 
         footer_top = max(1, terminal_height - height + 1)
-        self._write_live(reset_scroll_region())
+        self._write(reset_scroll_region())
         for row in range(footer_top, terminal_height + 1):
-            self._write_live(cursor_to(row))
-            self._write_live(clear_line())
+            self._write(cursor_to(row))
+            self._write(clear_line())
 
     def _footprint_is_untrusted(self, terminal_height: int) -> bool:
         return self._height > 0 and self._footprint_terminal_height != terminal_height
 
-    def _write_live(self, text: str) -> None:
-        written = self._stream.write(text)
-        if written != len(text):
-            raise OSError(
-                f"incomplete terminal write: expected {len(text)} characters, "
-                f"wrote {written}"
-            )
+    def _write(self, text: str) -> None:
+        _write_text(self._stream, text)
 
     @property
     def columns(self) -> int:
@@ -244,21 +255,40 @@ class Footer:
         return [_fit_line(_LIVE_AREA_TOO_TALL_MESSAGE, columns, self._style)]
 
     def _write_final_output(self) -> None:
-        columns = _terminal_size(self._stream).columns
-        lines = self._view(columns)
+        lines: list[str] | None = None
+        if not self._final_output_started:
+            columns = _terminal_size(self._stream).columns
+            lines = self._view(columns)
+
         self.clear()
-        if not lines:
+
+        if self._final_output_flush_pending:
+            self._stream.flush()
+            self._final_output_flush_pending = False
             return
-        self._stream.write("\n")
-        for line in lines:
-            self._stream.write(f"{line}\n")
+        if self._final_output_started or not lines:
+            return
+
+        output = "\n" + "".join(f"{line}\n" for line in lines)
+        self._final_output_started = True
+        self._write(output)
+        self._final_output_flush_pending = True
         self._stream.flush()
+        self._final_output_flush_pending = False
 
     def _restore_title_if_needed(self) -> None:
-        if self._title_saved:
-            self._stream.write(restore_window_title())
-            self._stream.flush()
-            self._title_saved = False
+        if self._title_phase is _TitlePhase.INACTIVE:
+            return
+
+        if self._title_phase in (
+            _TitlePhase.ACTIVE,
+            _TitlePhase.RESTORE_AMBIGUOUS,
+        ):
+            self._title_phase = _TitlePhase.RESTORE_AMBIGUOUS
+            self._write(restore_window_title())
+            self._title_phase = _TitlePhase.RESTORE_FLUSH_PENDING
+        self._stream.flush()
+        self._title_phase = _TitlePhase.INACTIVE
 
     def _require_open(self) -> None:
         if self._finished:

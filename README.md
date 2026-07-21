@@ -254,6 +254,31 @@ Before the first title change, `Footer` also tries the xterm title-stack save
 sequence and tries the matching restore sequence on exit. Terminals that do not
 support that xterm extension can ignore it.
 
+Terminal writers may report a positive short write. `Footer` continues from the
+reported character offset until the complete output has been written. It raises
+`OSError` if a writer reports no progress or an invalid count. If the writer
+raises instead, its external effect is unknown: the exception does not say how
+much output reached the terminal.
+
+Live redraw remains recoverable after an ambiguous write or flush failure. With
+`clear_on_exit=False`, final widget output has a stricter replay boundary. Once
+writing that normal-output snapshot starts, `Footer` never regenerates or
+replays it after an exception because doing so could duplicate an unknown
+prefix. The original error propagates, and the snapshot may remain truncated.
+The Footer stays open until cleanup succeeds; a later `finish()` still clears
+live output rendered in the meantime, retries a flush known to follow a complete
+write, and restores the title.
+
+A title restore whose complete write was confirmed is not sent again after
+flush failure; only the flush is retried. If the restore write itself raises,
+the sequence remains eligible for conservative retry because its external effect
+is unknown. Before a later `set_title()` starts a fresh save/update cycle,
+`Footer` completes either pending recovery. If recovery fails again, no new save
+or update is emitted and the same obligation remains pending for the next call.
+If final-output processing and title restoration both raise, the
+title-restoration error is primary and the earlier error remains available
+through Python's exception context.
+
 ## Threading And Output
 
 Built-in widgets synchronize access to their own mutable state, so `update()`,
@@ -325,6 +350,9 @@ returns an unsupported response, the function returns `fallback`.
 `timeout=0` returns `fallback` without inspecting the streams or sending a
 query. Pressing Ctrl-C during the probe restores the terminal input mode and
 raises `KeyboardInterrupt`.
+
+The probe completes positive short writes from the reported offset. Invalid
+write counts and expected terminal write failures use `fallback`.
 
 On POSIX, failure to restore the terminal input mode propagates as `OSError`
 instead of returning `fallback`, because the terminal may remain in raw mode.

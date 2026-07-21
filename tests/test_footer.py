@@ -40,30 +40,46 @@ class TerminalStringIO(StringIO):
         return True
 
 
+class ZeroWriteTerminalStringIO(TerminalStringIO):
+    def write(self, value: str) -> int:
+        return 0
+
+
 class FaultyTerminalStringIO(TerminalStringIO):
     def __init__(
         self,
         *,
         fail_write_at: int | None = None,
+        fail_after_complete_write_at: int | None = None,
         short_write_at: int | None = None,
         fail_flushes: int = 0,
+        fail_flush_at: int | None = None,
     ) -> None:
         super().__init__()
         self.fail_write_at = fail_write_at
+        self.fail_after_complete_write_at = fail_after_complete_write_at
         self.short_write_at = short_write_at
         self.fail_flushes = fail_flushes
+        self.fail_flush_at = fail_flush_at
         self.write_calls = 0
+        self.flush_calls = 0
 
     def write(self, value: str) -> int:
         self.write_calls += 1
         if self.write_calls == self.fail_write_at:
             super().write(value[: max(1, len(value) // 2)])
             raise OSError("write failed")
+        if self.write_calls == self.fail_after_complete_write_at:
+            super().write(value)
+            raise OSError("write failed")
         if self.write_calls == self.short_write_at:
             return super().write(value[:-1])
         return super().write(value)
 
     def flush(self) -> None:
+        self.flush_calls += 1
+        if self.flush_calls == self.fail_flush_at:
+            raise OSError("flush failed")
         if self.fail_flushes:
             self.fail_flushes -= 1
             raise OSError("flush failed")
@@ -767,20 +783,17 @@ class FooterTests(TestCase):
             "\033[r\033[5;1H\r\033[2K\033[4;1H",
         )
 
-    def test_finish_recovers_after_short_first_render_write(self) -> None:
+    def test_render_completes_short_first_write(self) -> None:
         stream = FaultyTerminalStringIO(short_write_at=1)
         footer = Footer(stream=stream)
         footer.add(Status("Status", show_elapsed=False))
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
-            with self.assertRaisesRegex(OSError, "incomplete terminal write"):
-                footer.render()
-            recovery_start = len(stream.getvalue())
-            footer.finish()
+            footer.render()
 
         self.assertEqual(
-            stream.getvalue()[recovery_start:],
-            "\033[r\033[5;1H\r\033[2K\033[4;1H",
+            stream.getvalue(),
+            "\n\n\033[1;4r\033[5;1H\r\033[2K⠋ Status\033[4;1H",
         )
 
     def test_finish_recovers_after_write_failure_with_scroll_region_set(
@@ -932,6 +945,73 @@ class FooterTests(TestCase):
             "\033[4;1H",
         )
 
+    def test_title_completes_short_save_update_and_restore_writes(self) -> None:
+        expected = "\033[22;2t\033]2;Running\007\033[23;2t"
+
+        for short_write_at in (1, 2, 3):
+            with self.subTest(short_write_at=short_write_at):
+                stream = FaultyTerminalStringIO(short_write_at=short_write_at)
+                footer = Footer(stream=stream)
+
+                footer.set_title("Running")
+                footer.finish()
+
+                self.assertEqual(stream.getvalue(), expected)
+
+    def test_repeated_title_updates_share_one_saved_cycle(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream)
+
+        footer.set_title("First")
+        footer.set_title("Second")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;First\007\033]2;Second\007\033[23;2t",
+        )
+
+    def test_failed_title_save_does_not_create_restore_obligation(self) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=1)
+        footer = Footer(stream=stream)
+
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.set_title("Running")
+        footer.finish()
+
+        self.assertNotIn("\033[23;2t", stream.getvalue())
+
+    def test_failed_title_update_write_preserves_restore_obligation(self) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=2)
+        footer = Footer(stream=stream)
+
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.set_title("Running")
+        footer.finish()
+
+        self.assertEqual(stream.getvalue().count("\033[22;2t"), 1)
+        self.assertEqual(stream.getvalue().count("\033[23;2t"), 1)
+        self.assertTrue(stream.getvalue().endswith("\033[23;2t"))
+
+    def test_failed_title_update_flush_preserves_restore_obligation(self) -> None:
+        stream = FaultyTerminalStringIO(fail_flush_at=1)
+        footer = Footer(stream=stream)
+
+        with self.assertRaisesRegex(OSError, "flush failed"):
+            footer.set_title("Running")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007\033[23;2t",
+        )
+
+    def test_title_rejects_invalid_write_count(self) -> None:
+        footer = Footer(stream=ZeroWriteTerminalStringIO())
+
+        with self.assertRaisesRegex(OSError, "invalid terminal write count"):
+            footer.set_title("Running")
+
     def test_exit_does_not_finish_widgets_before_clearing(self) -> None:
         stream = TerminalStringIO()
 
@@ -1002,7 +1082,74 @@ class FooterTests(TestCase):
 
         self.assertEqual(
             stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[23;2t\033]2;Retrying\007\033[23;2t",
+            "\033[22;2t\033]2;Running\007\033[23;2t"
+            "\033[22;2t\033]2;Retrying\007\033[23;2t",
+        )
+
+    def test_title_restore_write_is_retried_after_ambiguous_failure(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+        stream.fail_write_at = stream.write_calls + 1
+
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.finish()
+
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007\033[2\033[23;2t",
+        )
+
+    def test_failed_ambiguous_restore_recovery_remains_retryable(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+        stream.fail_after_complete_write_at = stream.write_calls + 1
+
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.finish()
+
+        stream.fail_after_complete_write_at = stream.write_calls + 1
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.set_title("Retrying")
+
+        stream.fail_after_complete_write_at = None
+        footer.set_title("Retrying")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007"
+            "\033[23;2t\033[23;2t\033[23;2t"
+            "\033[22;2t\033]2;Retrying\007\033[23;2t",
+        )
+
+    def test_failed_restore_flush_recovery_remains_pending(self) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream)
+        footer.set_title("Running")
+        stream.fail_flush_at = stream.flush_calls + 1
+
+        with self.assertRaisesRegex(OSError, "flush failed"):
+            footer.finish()
+
+        write_calls = stream.write_calls
+        for _ in range(2):
+            stream.fail_flush_at = stream.flush_calls + 1
+            with self.assertRaisesRegex(OSError, "flush failed"):
+                footer.set_title("Retrying")
+            self.assertEqual(stream.write_calls, write_calls)
+
+        stream.fail_flush_at = None
+        footer.set_title("Retrying")
+        footer.finish()
+
+        self.assertEqual(
+            stream.getvalue(),
+            "\033[22;2t\033]2;Running\007\033[23;2t"
+            "\033[22;2t\033]2;Retrying\007\033[23;2t",
         )
 
     def test_finish_can_retry_after_cleanup_fails(self) -> None:
@@ -1089,6 +1236,115 @@ class FooterTests(TestCase):
             footer.finish()
 
         self.assertEqual(stream.getvalue(), "\nRunning\n")
+
+    def test_finish_completes_short_final_output_write(self) -> None:
+        stream = FaultyTerminalStringIO(short_write_at=1)
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), "\nRunning\n")
+
+    def test_finish_does_not_replay_ambiguous_final_output(self) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=1)
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        with self.assertRaisesRegex(OSError, "write failed"):
+            footer.finish()
+        uncertain_output = stream.getvalue()
+
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), uncertain_output)
+        with self.assertRaisesRegex(RuntimeError, "finished footer"):
+            footer.render()
+
+    def test_finish_clears_later_live_output_without_replaying_final_output(
+        self,
+    ) -> None:
+        stream = FaultyTerminalStringIO(fail_write_at=1)
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+            self.assertRaisesRegex(OSError, "write failed"),
+        ):
+            footer.finish()
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            retry_start = len(stream.getvalue())
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue()[retry_start:],
+            "\0337\033[r\033[5;1H\r\033[2K\033[r\0338",
+        )
+
+    def test_clear_failure_leaves_final_output_eligible_for_retry(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        with patch.object(footer, "clear", side_effect=OSError("clear failed")):
+            with self.assertRaisesRegex(OSError, "clear failed"):
+                footer.finish()
+
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), "\nRunning\n")
+
+    def test_finish_retries_flush_without_replaying_final_output(self) -> None:
+        stream = FaultyTerminalStringIO(fail_flushes=1)
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+
+        with self.assertRaisesRegex(OSError, "flush failed"):
+            footer.finish()
+        output = stream.getvalue()
+
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), output)
+        self.assertEqual(output, "\nRunning\n")
+
+    def test_title_flush_retry_does_not_replay_completed_final_output(self) -> None:
+        stream = FaultyTerminalStringIO(fail_flush_at=3)
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(LinesWidget(["Running"]))
+        footer.set_title("Running")
+
+        with self.assertRaisesRegex(OSError, "flush failed"):
+            footer.finish()
+        output = stream.getvalue()
+
+        footer.finish()
+
+        self.assertEqual(stream.getvalue(), output)
+        self.assertEqual(output.count("\nRunning\n"), 1)
+        self.assertEqual(output.count("\033[23;2t"), 1)
+
+    def test_title_failure_takes_precedence_over_final_output_failure(self) -> None:
+        footer = Footer(stream=TerminalStringIO(), clear_on_exit=False)
+        final_error = OSError("final output failed")
+        title_error = OSError("title restore failed")
+
+        with (
+            patch.object(footer, "_write_final_output", side_effect=final_error),
+            patch.object(
+                footer,
+                "_restore_title_if_needed",
+                side_effect=title_error,
+            ),
+            self.assertRaisesRegex(OSError, "title restore failed") as caught,
+        ):
+            footer.finish()
+
+        self.assertIs(caught.exception, title_error)
+        self.assertIs(caught.exception.__context__, final_error)
 
     def test_finish_uses_terminal_size_from_stream_file_descriptor(self) -> None:
         stream = FilenoStringIO(123)

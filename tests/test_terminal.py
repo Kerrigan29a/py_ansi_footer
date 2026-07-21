@@ -9,9 +9,14 @@ from io import StringIO
 from types import ModuleType
 from typing import TextIO, cast
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from ansi_footer import has_dark_background
+from ansi_footer._terminal_io import (
+    _validate_write_count,
+    _write_bytes,
+    _write_text,
+)
 from ansi_footer.terminal import (
     _CTRL_C_BYTE,
     _CTRL_C_CHARACTER,
@@ -64,6 +69,31 @@ def fake_posix_modules(
 
 
 class TerminalTests(TestCase):
+    def test_write_count_validation_accepts_only_remaining_progress(self) -> None:
+        self.assertEqual(_validate_write_count(4, 1), 1)
+        self.assertEqual(_validate_write_count(4, 4), 4)
+
+        for written in (None, True, 0, -1, 5, 1.0, "1"):
+            with (
+                self.subTest(written=written),
+                self.assertRaisesRegex(OSError, "invalid terminal write count"),
+            ):
+                _validate_write_count(4, written)
+
+    def test_text_writer_completes_positive_short_writes(self) -> None:
+        stream = Mock()
+        stream.write.side_effect = (2, 2)
+
+        _write_text(cast(TextIO, stream), "abcd")
+
+        self.assertEqual(stream.write.call_args_list, [call("abcd"), call("cd")])
+
+    def test_byte_writer_completes_positive_short_writes(self) -> None:
+        with patch("ansi_footer._terminal_io.os.write", side_effect=(2, 2)) as write:
+            _write_bytes(7, b"abcd")
+
+        self.assertEqual(write.call_args_list, [call(7, b"abcd"), call(7, b"cd")])
+
     def test_has_dark_background_returns_fallback_when_query_fails(self) -> None:
         with patch("ansi_footer.terminal._query_background_color", return_value=None):
             self.assertFalse(has_dark_background(fallback=False))
@@ -210,6 +240,51 @@ class TerminalTests(TestCase):
 
         restore.assert_called_once()
 
+    def test_posix_query_completes_positive_short_write(self) -> None:
+        modules, restore = fake_posix_modules()
+        query = b"\033]11;?\007"
+        response = "\033]11;rgb:0000/0000/0000\007"
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch("os.write", side_effect=(3, len(query) - 3)) as write,
+            patch(
+                "ansi_footer.terminal._read_posix_response_bytes",
+                return_value=response,
+            ),
+        ):
+            self.assertEqual(
+                _read_posix_response(
+                    2,
+                    cast(TextIO, FilenoStream(0)),
+                    cast(TextIO, FilenoStream(1)),
+                ),
+                response,
+            )
+
+        self.assertEqual(
+            write.call_args_list,
+            [call(1, query), call(1, query[3:])],
+        )
+        restore.assert_called_once()
+
+    def test_posix_query_returns_none_for_invalid_write_count(self) -> None:
+        modules, restore = fake_posix_modules()
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch("os.write", return_value=0),
+        ):
+            self.assertIsNone(
+                _read_posix_response(
+                    2,
+                    cast(TextIO, FilenoStream(0)),
+                    cast(TextIO, FilenoStream(1)),
+                )
+            )
+
+        restore.assert_called_once()
+
     def test_posix_missing_select_returns_none_without_writing_query(self) -> None:
         modules, _ = fake_posix_modules()
         modules.pop("select")
@@ -276,6 +351,30 @@ class TerminalTests(TestCase):
             patch("importlib.import_module", return_value=msvcrt),
         ):
             self.assertIsNone(_read_windows_response(2, StringIO()))
+
+    def test_windows_query_completes_positive_short_write(self) -> None:
+        msvcrt = ModuleType("msvcrt")
+        output = Mock()
+        query = "\033]11;?\007"
+        output.write.side_effect = (3, len(query) - 3)
+
+        with (
+            patch(
+                "ansi_footer.terminal._read_windows_response_characters",
+                return_value="response",
+            ),
+            patch("importlib.import_module", return_value=msvcrt),
+        ):
+            self.assertEqual(
+                _read_windows_response(2, cast(TextIO, output)),
+                "response",
+            )
+
+        self.assertEqual(
+            output.write.call_args_list,
+            [call(query), call(query[3:])],
+        )
+        output.flush.assert_called_once_with()
 
     def test_posix_restore_failure_propagates(self) -> None:
         restore_error = OSError("restore failed")
