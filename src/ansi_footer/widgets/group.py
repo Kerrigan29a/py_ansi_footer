@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from enum import Enum, auto
+from math import isfinite
 from numbers import Real
 from threading import RLock
 from typing import Protocol, TypeVar
@@ -43,6 +46,7 @@ class _GroupBase:
         self._status = Status(text, show_elapsed=show_elapsed)
         self._widgets: list[Widget] = []
         self._lock = RLock()
+        self._finishing = False
 
     @property
     def state(self) -> StatusState:
@@ -50,17 +54,18 @@ class _GroupBase:
 
     def add(self, widget: WidgetT) -> WidgetT:
         with self._lock:
-            if self._status.state is not StatusState.RUNNING:
-                raise RuntimeError("finished widgets cannot be changed")
+            self._require_running()
             self._widgets.append(widget)
         return widget
 
     def update(self, text: object, /) -> None:
         with self._lock:
+            self._require_not_finishing()
             self._status.update(text)
 
     def view(self, columns: int, style: Style) -> list[str]:
         with self._lock:
+            self._require_not_finishing()
             widgets = list(self._widgets)
             status_suffix = self._status_suffix(widgets, style)
 
@@ -88,24 +93,36 @@ class _GroupBase:
         return []
 
     def _finish_as_all_success(self) -> None:
-        with self._lock:
-            states = _finished_states(self._widgets)
-            if all(state is StatusState.SUCCESS for state in states):
-                self._status.finish_as_success()
-            elif any(state is StatusState.FAILURE for state in states):
-                self._status.finish_as_failure()
-            else:
-                self._status.finish_as_interrupted()
+        with self._finish_transition():
+            children = self._finished_stateful_children()
+            _finish_status_as_all_success(self._status, children)
 
     def _finish_as_any_success(self) -> None:
+        with self._finish_transition():
+            children = self._finished_stateful_children()
+            _finish_status_as_any_success(self._status, children)
+
+    def _require_running(self) -> None:
+        self._require_not_finishing()
+        if self._status.state is not StatusState.RUNNING:
+            raise RuntimeError("finished widgets cannot be changed")
+
+    def _require_not_finishing(self) -> None:
+        if self._finishing:
+            raise RuntimeError("group finish is in progress")
+
+    @contextmanager
+    def _finish_transition(self) -> Iterator[None]:
         with self._lock:
-            states = _finished_states(self._widgets)
-            if any(state is StatusState.SUCCESS for state in states):
-                self._status.finish_as_success()
-            elif any(state is StatusState.FAILURE for state in states):
-                self._status.finish_as_failure()
-            else:
-                self._status.finish_as_interrupted()
+            self._require_running()
+            self._finishing = True
+            try:
+                yield
+            finally:
+                self._finishing = False
+
+    def _finished_stateful_children(self) -> list[tuple[Widget, StatusState]]:
+        return _finished_stateful_children(self._widgets)
 
 
 class Group(_GroupBase):
@@ -137,34 +154,32 @@ class GroupAll(_GroupBase):
             raise TypeError("eta_mode must be a GroupEtaMode")
         super().__init__(text, show_elapsed=show_elapsed)
         self._eta_mode = eta_mode
-        self._last_eta_seconds: float | None = None
+        self._final_eta_seconds: float | None = None
 
     def finish(self) -> None:
-        with self._lock:
-            self._cache_current_eta(self._widgets)
-            self._finish_as_all_success()
+        with self._finish_transition():
+            children = self._finished_stateful_children()
+            final_eta_seconds = _terminal_all_eta_seconds(children, self._eta_mode)
+            _finish_status_as_all_success(self._status, children)
+            self._final_eta_seconds = final_eta_seconds
 
     def eta_seconds(self) -> float | None:
         with self._lock:
+            self._require_not_finishing()
             return self._eta_seconds(self._widgets)
 
     def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
         if self._eta_mode is GroupEtaMode.NONE:
             return []
-        return _eta_suffix(self._eta_seconds(widgets), style)
+        eta_seconds = self._eta_seconds(widgets)
+        if eta_seconds is None and self._status.state is not StatusState.RUNNING:
+            eta_seconds = 0
+        return _eta_suffix(eta_seconds, style)
 
     def _eta_seconds(self, widgets: list[Widget]) -> float | None:
         if self._status.state is not StatusState.RUNNING:
-            return self._last_eta_seconds
-        eta = _all_eta_seconds(widgets, self._eta_mode)
-        if eta is not None:
-            self._last_eta_seconds = eta
-        return eta
-
-    def _cache_current_eta(self, widgets: list[Widget]) -> None:
-        eta = _all_eta_seconds(widgets, self._eta_mode)
-        if _should_cache_eta(widgets, eta, self._last_eta_seconds):
-            self._last_eta_seconds = eta
+            return self._final_eta_seconds
+        return _all_eta_seconds(widgets, self._eta_mode)
 
 
 class GroupAny(_GroupBase):
@@ -181,32 +196,30 @@ class GroupAny(_GroupBase):
         show_elapsed: bool = True,
     ) -> None:
         super().__init__(text, show_elapsed=show_elapsed)
-        self._last_eta_seconds: float | None = None
+        self._final_eta_seconds: float | None = None
 
     def finish(self) -> None:
-        with self._lock:
-            self._cache_current_eta(self._widgets)
-            self._finish_as_any_success()
+        with self._finish_transition():
+            children = self._finished_stateful_children()
+            final_eta_seconds = _terminal_any_eta_seconds(children)
+            _finish_status_as_any_success(self._status, children)
+            self._final_eta_seconds = final_eta_seconds
 
     def eta_seconds(self) -> float | None:
         with self._lock:
+            self._require_not_finishing()
             return self._eta_seconds(self._widgets)
 
     def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
-        return _eta_suffix(self._eta_seconds(widgets), style)
+        eta_seconds = self._eta_seconds(widgets)
+        if eta_seconds is None and self._status.state is not StatusState.RUNNING:
+            eta_seconds = 0
+        return _eta_suffix(eta_seconds, style)
 
     def _eta_seconds(self, widgets: list[Widget]) -> float | None:
         if self._status.state is not StatusState.RUNNING:
-            return self._last_eta_seconds
-        eta = _any_eta_seconds(widgets)
-        if eta is not None:
-            self._last_eta_seconds = eta
-        return eta
-
-    def _cache_current_eta(self, widgets: list[Widget]) -> None:
-        eta = _any_eta_seconds(widgets)
-        if _should_cache_eta(widgets, eta, self._last_eta_seconds):
-            self._last_eta_seconds = eta
+            return self._final_eta_seconds
+        return _any_eta_seconds(widgets)
 
 
 def _prefixed_line(
@@ -233,13 +246,45 @@ def _prefixed_line(
     return safe_prefix
 
 
-def _finished_states(widgets: list[Widget]) -> list[StatusState]:
-    states = [state for widget in widgets if (state := _state_for(widget)) is not None]
-    if not states:
+def _finished_stateful_children(
+    widgets: list[Widget],
+) -> list[tuple[Widget, StatusState]]:
+    children = [
+        (widget, state)
+        for widget in widgets
+        if (state := _state_for(widget)) is not None
+    ]
+    if not children:
         raise RuntimeError("group has no stateful widgets")
-    if any(state is StatusState.RUNNING for state in states):
+    if any(state is StatusState.RUNNING for _widget, state in children):
         raise RuntimeError("running child widgets cannot determine group state")
-    return states
+    return children
+
+
+def _finish_status_as_all_success(
+    status: Status,
+    children: list[tuple[Widget, StatusState]],
+) -> None:
+    states = [state for _widget, state in children]
+    if all(state is StatusState.SUCCESS for state in states):
+        status.finish_as_success()
+    elif any(state is StatusState.FAILURE for state in states):
+        status.finish_as_failure()
+    else:
+        status.finish_as_interrupted()
+
+
+def _finish_status_as_any_success(
+    status: Status,
+    children: list[tuple[Widget, StatusState]],
+) -> None:
+    states = [state for _widget, state in children]
+    if any(state is StatusState.SUCCESS for state in states):
+        status.finish_as_success()
+    elif any(state is StatusState.FAILURE for state in states):
+        status.finish_as_failure()
+    else:
+        status.finish_as_interrupted()
 
 
 def _state_for(widget: Widget) -> StatusState | None:
@@ -274,11 +319,40 @@ def _any_eta_seconds(widgets: list[Widget]) -> float | None:
     return min(values)
 
 
+def _terminal_all_eta_seconds(
+    children: list[tuple[Widget, StatusState]],
+    eta_mode: GroupEtaMode,
+) -> float | None:
+    if eta_mode is GroupEtaMode.NONE:
+        return None
+
+    values = _known_terminal_eta_values(children)
+    return max(values) if values else None
+
+
+def _terminal_any_eta_seconds(
+    children: list[tuple[Widget, StatusState]],
+) -> float | None:
+    values = _known_terminal_eta_values(children)
+    return min(values) if values else None
+
+
 def _known_running_eta_values(widgets: list[Widget]) -> list[float]:
     values: list[float] = []
     for widget in widgets:
         if _state_for(widget) is not StatusState.RUNNING:
             continue
+        eta = _eta_for(widget)
+        if eta is not None:
+            values.append(eta)
+    return values
+
+
+def _known_terminal_eta_values(
+    children: list[tuple[Widget, StatusState]],
+) -> list[float]:
+    values: list[float] = []
+    for widget, _state in children:
         eta = _eta_for(widget)
         if eta is not None:
             values.append(eta)
@@ -299,25 +373,6 @@ def _no_running_stateful_eta(widgets: list[Widget]) -> float | None:
     return None
 
 
-def _should_cache_eta(
-    widgets: list[Widget],
-    eta: float | None,
-    previous_eta: float | None,
-) -> bool:
-    if eta is None:
-        return False
-    if eta == 0 and previous_eta is not None and not _has_running_stateful(widgets):
-        return False
-    return True
-
-
-def _has_running_stateful(widgets: list[Widget]) -> bool:
-    for widget in widgets:
-        if _state_for(widget) is StatusState.RUNNING:
-            return True
-    return False
-
-
 def _eta_for(widget: Widget) -> float | None:
     eta_seconds = getattr(widget, "eta_seconds", None)
     if not callable(eta_seconds):
@@ -327,4 +382,9 @@ def _eta_for(widget: Widget) -> float | None:
         return None
     if isinstance(eta, bool) or not isinstance(eta, Real):
         raise TypeError("eta_seconds() must return a real number or None")
-    return float(eta)
+    value = float(eta)
+    if not isfinite(value) or value < 0:
+        raise ValueError(
+            "eta_seconds() must return a finite non-negative real number or None"
+        )
+    return value

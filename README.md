@@ -157,6 +157,12 @@ format as elapsed time: `HH:MM:SS` or `Nd HH:MM:SS`. The ETA block is controlled
 by `EtaStyle` and renders in parentheses by default, for example
 `(℮ 00:00:08)`.
 
+Finishing a `Progress` stops its elapsed timer but does not change `current`.
+Its terminal ETA therefore remains stable as the last estimate derived from its
+terminal progress and elapsed time. A conventional success at `current ==
+total` has ETA zero. An early success, failure, or interruption may retain a
+nonzero ETA, which preserves useful context for later analysis.
+
 ### Group
 
 `Group` visually nests widgets under a stateful status line:
@@ -190,8 +196,9 @@ group state from finished stateful children. `GroupAll.finish()` and
 `GroupAny.finish()` apply their fixed policy.
 
 Group policy ignores stateless children such as `Text`. A child participates
-when its `state` attribute is a `StatusState`. A still-running stateful child
-with callable `eta_seconds() -> float | None` also participates in group ETA.
+when its `state` attribute is a `StatusState`. While a group is running, a
+still-running stateful child with callable
+`eta_seconds() -> float | None` also participates in group ETA.
 
 Running stateful children raise `RuntimeError` during group finish because the
 result is not decided yet.
@@ -206,6 +213,28 @@ result is not decided yet.
 alternatives. While running, it uses the fastest known ETA among still-running
 stateful children. The application should mark losing alternatives terminal,
 usually as interrupted, before finishing the group.
+
+When a group `finish()` call succeeds, ETA-enabled groups query each terminal
+stateful child once and freeze the aggregate: `GroupAll(PARALLEL)` uses the
+maximum known ETA and `GroupAny` uses the minimum. The result remains visible as
+the last estimate available at termination; terminal state does not reset it.
+If no terminal provider returns a known ETA, the group freezes `None`, so a
+parent group can ignore the unavailable value. The finished group's own view
+renders that unavailable snapshot as fallback `0` (`00:00:00`). This is a
+display fallback, not a measured terminal estimate. `GroupEtaMode.NONE` never
+queries child ETA providers.
+
+A structural ETA provider used by an ETA-enabled group must remain callable
+after its widget becomes terminal. It must return `None` or a stable, finite,
+non-negative real number. Boolean and non-real values raise `TypeError`;
+negative and non-finite values raise `ValueError`. A provider error leaves the
+group running without publishing a final ETA snapshot.
+
+Structural `state` and `eta_seconds()` observations must not mutate child
+lifecycle state. If either observation re-enters a public operation on the same
+group while `finish()` is in progress, that operation raises `RuntimeError`.
+This includes mutation, rendering, ETA observation, and another finish call.
+The read-only `state` property remains available.
 
 ## Terminal Behavior
 
