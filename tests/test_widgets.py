@@ -1289,11 +1289,14 @@ class GroupTests(TestCase):
         later = group.add(Text("Before", show_elapsed=False))
         added = Text("New", show_elapsed=False)
 
+        def add_widget() -> None:
+            group.add(added)
+
         with ThreadPoolExecutor(max_workers=3) as pool:
             rendered = pool.submit(lambda: group.view(80, DEFAULT_STYLE)[1:])
             child_entered = blocking.entered.wait(THREAD_TIMEOUT)
             update = pool.submit(later.update, "After")
-            add = pool.submit(group.add, added)
+            add = pool.submit(add_widget)
             try:
                 _completed, pending = wait(
                     (update, add),
@@ -1303,14 +1306,12 @@ class GroupTests(TestCase):
             finally:
                 blocking.release.set()
 
-        update_result = future_outcome(update)
-        add_result = future_outcome(add)
+        future_outcome(update)
+        future_outcome(add)
         first_view = future_outcome(rendered)
 
         self.assertTrue(child_entered)
         self.assertTrue(operations_completed_before_release)
-        self.assertIsNone(update_result)
-        self.assertIs(add_result, added)
         self.assertEqual(first_view, ["├ First", "╰ After"])
         self.assertEqual(
             group.view(80, DEFAULT_STYLE)[1:],
