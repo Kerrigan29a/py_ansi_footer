@@ -39,42 +39,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      - name: Check formatting
-        run: python -m ruff format --check src tests examples scripts
+      - name: Verify source
+        run: python scripts/verify.py
 
-      - name: Lint
-        run: python -m ruff check src tests examples scripts
-
-      - name: Type check with ty
-        run: python -m ty check
-
-      - name: Type check with mypy
-        run: python -m mypy
-
-      - name: Test
-        run: python -m unittest discover -s tests
-
-      - name: Run examples
-        run: |
-          workspace="$PWD"
-          tmp_dir="$(mktemp -d)"
-          cd "$tmp_dir"
-          python "$workspace/examples/simple.py" --style ascii
-          python "$workspace/examples/thread_pool.py" --style ascii
-
-      - name: Build distributions
-        run: |
-          python -m build
-          python -m twine check dist/*
-
-      - name: Smoke test distributions
-        run: |
-          wheel_venv="$(mktemp -d)"
-          python -m venv "$wheel_venv"
-          "$wheel_venv/bin/python" -m pip install dist/*.whl
-          "$wheel_venv/bin/python" -I -c "from importlib.resources import files; from ansi_footer import Footer; assert callable(Footer); assert files('ansi_footer').joinpath('py.typed').is_file()"
-
-          sdist_venv="$(mktemp -d)"
-          python -m venv "$sdist_venv"
-          "$sdist_venv/bin/python" -m pip install dist/*.tar.gz
-          "$sdist_venv/bin/python" -I -c "from importlib.resources import files; from ansi_footer import Footer; assert callable(Footer); assert files('ansi_footer').joinpath('py.typed').is_file()"
+      - name: Verify distributions
+        run: python scripts/verify_distributions.py

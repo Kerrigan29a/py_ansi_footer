@@ -635,11 +635,7 @@ the `dev` optional dependency group in [pyproject.toml](pyproject.toml).
 Run checks:
 
 ```console
-python -m ruff format --check src tests examples scripts
-python -m ruff check src tests examples scripts
-python -m ty check
-python -m mypy
-python -m unittest discover -s tests
+python scripts/verify.py
 ```
 
 Format and fix lintable issues:
@@ -659,9 +655,12 @@ python examples/thread_pool.py --style ascii
 Build and verify distribution artifacts:
 
 ```console
-python -m build
-python -m twine check dist/*
+python scripts/verify_distributions.py
 ```
+
+Distribution verification requires `dist` to be absent or empty. It then checks
+and smoke-tests exactly one wheel and one source distribution, rejecting any
+additional artifact.
 
 After changing the package version, refresh editable metadata before checking
 the installed distribution version:
