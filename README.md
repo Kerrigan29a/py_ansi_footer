@@ -370,7 +370,7 @@ Built-in presets:
 
 The colored presets use blue for running, green for success, red for failure,
 yellow for interruption, and gray for secondary text. Secondary text is used for
-group tree prefixes, pending progress cells, ETA decoration, and ellipses.
+group tree prefixes, pending progress cells, and ellipses.
 
 Stateful widgets use an animated one-cell braille marker while running:
 `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧`. Terminal states use `✓` for success, `✗` for failure,
