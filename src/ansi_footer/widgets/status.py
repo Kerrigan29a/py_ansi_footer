@@ -1,16 +1,20 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from ansi_footer.segment import Segment, cell_width
+from threading import RLock
+
+from ansi_footer.segment import Segment, cell_width, content_segment
 from ansi_footer.style import Style
+from ansi_footer.widgets._elapsed import ElapsedTimer
 from ansi_footer.widgets._state import Stateful, StatusState
-from ansi_footer.widgets.text import Text, fit_segments_with_suffix
+from ansi_footer.widgets.text import fit_segments_with_suffix
 
 
-class Status(Text):
+class Status:
     """Stateful live text widget.
 
-    `text` has the same meaning as in `Text`.
+    `text` can be a plain value or a `Segment`. Use `Segment` to attach SGR
+    formatting without embedding it in the text value.
 
     `show_elapsed` controls the right-side elapsed time counter.
     """
@@ -21,7 +25,9 @@ class Status(Text):
         *,
         show_elapsed: bool = True,
     ) -> None:
-        super().__init__(text, show_elapsed=show_elapsed)
+        self._content = content_segment(text)
+        self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
+        self._lock = RLock()
         self._state = Stateful()
 
     @property
@@ -32,7 +38,9 @@ class Status(Text):
     def update(self, text: object, /) -> None:
         with self._lock:
             self._state.require_running()
-            super().update(text)
+            content = content_segment(text)
+            self._state.require_running()
+            self._content = content
 
     def finish_as_success(self) -> None:
         with self._lock:

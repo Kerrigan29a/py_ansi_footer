@@ -123,6 +123,9 @@ status.finish_as_interrupted()
 The first finish call closes the widget. Later updates or finish calls raise
 `RuntimeError` instead of being ignored.
 
+`Text` and `Status` are independent widget types. `Status` does not subclass
+`Text` because their update lifecycle differs.
+
 ### Progress
 
 `Progress` represents work with a known total.

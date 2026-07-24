@@ -989,6 +989,13 @@ class StyleTests(TestCase):
 
 
 class StatusTests(TestCase):
+    def test_text_and_status_are_independent_types(self) -> None:
+        status = Status("Starting", show_elapsed=False)
+
+        self.assertNotIsInstance(status, Text)
+        self.assertFalse(issubclass(Status, Text))
+        self.assertFalse(issubclass(Text, Status))
+
     def test_state_markers_have_a_common_measured_width(self) -> None:
         self.assertEqual(DEFAULT_STYLE.status.running[0].text, RUNNING_MARKER)
         self.assertEqual(DEFAULT_STYLE.status.success.text, SUCCESS_MARKER)
@@ -1147,6 +1154,20 @@ class StatusTests(TestCase):
         with self.assertRaises(RuntimeError):
             status.update("Ready")
         self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{FAILURE_MARKER} Running"])
+
+    def test_reentrant_finish_during_update_preserves_previous_content(self) -> None:
+        status = Status("Running", show_elapsed=False)
+
+        class FinishingText:
+            def __str__(self) -> str:
+                status.finish_as_success()
+                return "Ready"
+
+        with self.assertRaises(RuntimeError):
+            status.update(FinishingText())
+
+        self.assertIs(status.state, StatusState.SUCCESS)
+        self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{SUCCESS_MARKER} Running"])
 
     def test_view_uses_ellipsis_when_status_exceeds_columns(self) -> None:
         status = Status("Running", show_elapsed=False)
