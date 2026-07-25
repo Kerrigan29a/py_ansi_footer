@@ -30,8 +30,8 @@ import sys
 from pathlib import Path
 
 TAG_PATTERN = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)$")
-DEFAULT_VERSION_FILE = Path("src/ansi_footer/__init__.py")
-DEFAULT_DISTRIBUTION_NAME = "ansi-footer"
+VERSION_FILE = Path("src/ansi_footer/__init__.py")
+DISTRIBUTION_NAME = "ansi-footer"
 
 
 class ReleaseVersionError(ValueError):
@@ -78,31 +78,29 @@ def read_source_version(version_file: Path) -> str:
 def check_release_version(
     tag: str,
     *,
-    version_file: Path = DEFAULT_VERSION_FILE,
-    distribution_name: str = DEFAULT_DISTRIBUTION_NAME,
     check_installed: bool = False,
 ) -> str:
     """Validate a release tag against the source and installed versions."""
     tag_version = parse_release_tag(tag)
-    source_version = read_source_version(version_file)
+    source_version = read_source_version(VERSION_FILE)
 
     if tag_version != source_version:
         raise ReleaseVersionError(
             f"tag {tag!r} expects version {tag_version}, "
-            f"but {version_file} contains {source_version}"
+            f"but {VERSION_FILE} contains {source_version}"
         )
 
     if check_installed:
         try:
-            installed_version = importlib.metadata.version(distribution_name)
+            installed_version = importlib.metadata.version(DISTRIBUTION_NAME)
         except importlib.metadata.PackageNotFoundError as exc:
             raise ReleaseVersionError(
-                f"distribution is not installed: {distribution_name}"
+                f"distribution is not installed: {DISTRIBUTION_NAME}"
             ) from exc
 
         if installed_version != source_version:
             raise ReleaseVersionError(
-                f"installed distribution {distribution_name!r} has version "
+                f"installed distribution {DISTRIBUTION_NAME!r} has version "
                 f"{installed_version}, but source contains {source_version}"
             )
 
@@ -116,17 +114,6 @@ def build_parser() -> argparse.ArgumentParser:
         "tag",
         nargs="?",
         help="Release tag to validate. Defaults to GITHUB_REF_NAME.",
-    )
-    parser.add_argument(
-        "--version-file",
-        type=Path,
-        default=DEFAULT_VERSION_FILE,
-        help=f"Python file containing __version__. Default: {DEFAULT_VERSION_FILE}",
-    )
-    parser.add_argument(
-        "--distribution-name",
-        default=DEFAULT_DISTRIBUTION_NAME,
-        help=f"Installed distribution name. Default: {DEFAULT_DISTRIBUTION_NAME}",
     )
     parser.add_argument(
         "--check-installed",
@@ -148,8 +135,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         version = check_release_version(
             tag,
-            version_file=args.version_file,
-            distribution_name=args.distribution_name,
             check_installed=args.check_installed,
         )
     except ReleaseVersionError as exc:
