@@ -88,12 +88,59 @@ thread calls `Footer.render()`.
 The root package is the preferred import surface:
 
 ```python
-from ansi_footer import Footer, Group, GroupAll, GroupAny, Progress, Status, Text
+from ansi_footer import (
+    Footer,
+    Group,
+    GroupAll,
+    GroupAny,
+    PresentationError,
+    Progress,
+    Status,
+    Text,
+)
 from ansi_footer import ASCIIStyle, DarkStyle, LightStyle, Segment
 ```
 
 `ansi_footer.widgets` only reexports widget classes and widget state or policy
 types. It does not reexport styling primitives.
+
+### Best-Effort Presentation
+
+`PresentationError` identifies environmental terminal failures. An application
+that treats progress as optional can catch it, disable further presentation,
+and continue its primary work. Use an explicit Footer lifecycle so cleanup
+failure can be handled independently:
+
+```python
+footer = Footer()
+presentation_enabled = True
+
+try:
+    for item in items:
+        process(item)
+        progress.advance()
+
+        if presentation_enabled:
+            try:
+                footer.render()
+            except PresentationError:
+                presentation_enabled = False
+finally:
+    try:
+        footer.finish()
+    except PresentationError:
+        pass
+```
+
+Keep widget updates outside this handler. Invalid progress, finished-widget
+updates, invalid arguments, and finished-footer operations remain
+`ValueError` or `RuntimeError` because they indicate programming-contract
+violations.
+
+`PresentationError` derives directly from `Exception`, not `OSError`. Code
+written for earlier releases that catches footer-originated `OSError` should
+catch `PresentationError` instead. The original `OSError`, `ValueError`, or
+platform exception remains available as `error.__cause__`.
 
 ## Widgets
 
@@ -301,19 +348,19 @@ sequence and tries the matching restore sequence on exit. Terminals that do not
 support that xterm extension can ignore it.
 
 Terminal writers may report a positive short write. `Footer` continues from the
-reported character offset until the complete output has been written. It raises
-`OSError` if a writer reports no progress or an invalid count. If the writer
-raises instead, its external effect is unknown: the exception does not say how
-much output reached the terminal.
+reported character offset until the complete output has been written. A write
+or flush `OSError`, including an invalid write count, becomes
+`PresentationError`. A `ValueError` from a closed external stream uses the same
+boundary. The original exception is retained as `__cause__`.
 
 Live redraw remains recoverable after an ambiguous write or flush failure. With
 `clear_on_exit=False`, final widget output has a stricter replay boundary. Once
 writing that normal-output snapshot starts, `Footer` never regenerates or
 replays it after an exception because doing so could duplicate an unknown
-prefix. The original error propagates, and the snapshot may remain truncated.
+prefix. `PresentationError` propagates, and the snapshot may remain truncated.
 The Footer stays open until cleanup succeeds; a later `finish()` still clears
-live output rendered in the meantime, retries a flush known to follow a complete
-write, and restores the title.
+live output rendered in the meantime, retries a flush known to follow a
+complete write, and restores the title.
 
 Normal final output needs a formatting width but does not use terminal rows. If
 complete geometry is unavailable, `clear_on_exit=False` uses a currently known
@@ -328,9 +375,12 @@ the sequence remains eligible for conservative retry because its external effect
 is unknown. Before a later `set_title()` starts a fresh save/update cycle,
 `Footer` completes either pending recovery. If recovery fails again, no new save
 or update is emitted and the same obligation remains pending for the next call.
-If final-output processing and title restoration both raise, the
-title-restoration error is primary and the earlier error remains available
-through Python's exception context.
+If an exception is already active and title restoration or context-manager
+cleanup raises `PresentationError`, the active exception remains primary and
+receives an exception note describing the cleanup failure. Its existing cause
+and context remain unchanged. Other cleanup failures retain normal Python
+precedence, so `KeyboardInterrupt`, `SystemExit`, and programming errors are not
+suppressed.
 
 ## Threading And Output
 
@@ -414,10 +464,11 @@ as console input buffers.
 The probe completes positive short writes from the reported offset. Invalid
 write counts and expected terminal write failures use `fallback`.
 
-On POSIX, failure to restore the terminal input mode propagates as `OSError`
-instead of returning `fallback`, because the terminal may remain in raw mode.
-Unexpected internal errors also propagate; only expected setup and terminal I/O
-failures use `fallback`.
+On POSIX, expected `termios.error`, `OSError`, or `ValueError` during setup or
+the query returns `fallback`. A failure while restoring the terminal input mode
+raises `PresentationError` instead, because the terminal may remain in raw
+mode. The original platform exception is available as `__cause__`. Unexpected
+internal errors also propagate.
 
 ```python
 from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background

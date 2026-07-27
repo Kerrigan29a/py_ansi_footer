@@ -8,6 +8,7 @@ from types import ModuleType
 from typing import TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
+from ansi_footer._errors import PresentationError
 from ansi_footer._terminal_io import _write_bytes, _write_text
 from ansi_footer._windows_console import is_windows_console_input
 
@@ -127,11 +128,13 @@ def _read_posix_response(
     if not hasattr(select, "select"):
         return None
 
+    terminal_errors = (termios.error, OSError, ValueError)
+
     try:
         input_fd = input_stream.fileno()
         output_fd = output.fileno()
         old_attributes = termios.tcgetattr(input_fd)
-    except (AttributeError, OSError, ValueError):
+    except (AttributeError, *terminal_errors):
         return None
 
     try:
@@ -143,11 +146,39 @@ def _read_posix_response(
         try:
             tty.setraw(input_fd)
             _write_bytes(output_fd, _BACKGROUND_QUERY.encode())
-            return _read_posix_response_bytes(input_fd, timeout)
-        except (OSError, ValueError):
-            return None
-    finally:
-        termios.tcsetattr(input_fd, termios.TCSADRAIN, old_attributes)
+            response = _read_posix_response_bytes(input_fd, timeout)
+        except terminal_errors:
+            response = None
+    except BaseException as error:
+        try:
+            _restore_posix_terminal(termios, input_fd, old_attributes)
+        except PresentationError as cleanup_error:
+            error.add_note(
+                f"Terminal input-mode restoration also failed: {cleanup_error}"
+            )
+        raise
+    else:
+        _restore_posix_terminal(termios, input_fd, old_attributes)
+        return response
+
+
+def _restore_posix_terminal(
+    termios: ModuleType,
+    input_fd: int,
+    old_attributes: object,
+) -> None:
+    terminal_error = getattr(termios, "error")
+
+    try:
+        getattr(termios, "tcsetattr")(
+            input_fd,
+            getattr(termios, "TCSADRAIN"),
+            old_attributes,
+        )
+    except (terminal_error, OSError, ValueError) as error:
+        raise PresentationError(
+            f"terminal input-mode restoration failed: {error}"
+        ) from error
 
 
 def _read_posix_response_bytes(input_fd: int, timeout: float) -> str:

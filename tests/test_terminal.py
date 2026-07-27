@@ -11,7 +11,7 @@ from typing import TextIO, cast
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
-from ansi_footer import has_dark_background
+from ansi_footer import PresentationError, has_dark_background
 from ansi_footer._terminal_io import (
     _validate_write_count,
     _write_bytes,
@@ -42,14 +42,19 @@ class PoisonStream:
         raise AssertionError("stream must not be inspected")
 
 
+class FakeTermiosError(Exception):
+    pass
+
+
 def fake_posix_modules(
     *,
-    restore_error: OSError | None = None,
+    restore_error: BaseException | None = None,
 ) -> tuple[dict[str, ModuleType], Mock]:
     select_module = ModuleType("select")
     setattr(select_module, "select", Mock(return_value=([0], [], [])))
 
     termios_module = ModuleType("termios")
+    setattr(termios_module, "error", FakeTermiosError)
     setattr(termios_module, "TCSADRAIN", 1)
     setattr(termios_module, "tcgetattr", Mock(return_value=["original"]))
     restore = Mock(side_effect=restore_error)
@@ -295,6 +300,22 @@ class TerminalTests(TestCase):
 
         restore.assert_not_called()
 
+    def test_posix_termios_setup_failure_returns_none(self) -> None:
+        modules, restore = fake_posix_modules()
+        tcgetattr = cast(Mock, getattr(modules["termios"], "tcgetattr"))
+        tcgetattr.side_effect = FakeTermiosError("setup failed")
+
+        with patch.dict(sys.modules, modules):
+            self.assertIsNone(
+                _read_posix_response(
+                    2,
+                    cast(TextIO, FilenoStream(0)),
+                    cast(TextIO, FilenoStream(1)),
+                )
+            )
+
+        restore.assert_not_called()
+
     def test_posix_query_failure_returns_none_after_restoring_terminal(self) -> None:
         modules, restore = fake_posix_modules()
 
@@ -302,6 +323,22 @@ class TerminalTests(TestCase):
             patch.dict(sys.modules, modules),
             patch("os.write", side_effect=OSError("query failed")),
         ):
+            self.assertIsNone(
+                _read_posix_response(
+                    2,
+                    cast(TextIO, FilenoStream(0)),
+                    cast(TextIO, FilenoStream(1)),
+                )
+            )
+
+        restore.assert_called_once()
+
+    def test_posix_termios_query_failure_returns_none_after_restore(self) -> None:
+        modules, restore = fake_posix_modules()
+        setraw = cast(Mock, getattr(modules["tty"], "setraw"))
+        setraw.side_effect = FakeTermiosError("query failed")
+
+        with patch.dict(sys.modules, modules):
             self.assertIsNone(
                 _read_posix_response(
                     2,
@@ -449,7 +486,7 @@ class TerminalTests(TestCase):
         output.flush.assert_called_once_with()
 
     def test_posix_restore_failure_propagates(self) -> None:
-        restore_error = OSError("restore failed")
+        restore_error = FakeTermiosError("restore failed")
         modules, _ = fake_posix_modules(restore_error=restore_error)
 
         with (
@@ -461,15 +498,21 @@ class TerminalTests(TestCase):
                 "ansi_footer.terminal._read_posix_response_bytes",
                 return_value="\033]11;rgb:0000/0000/0000\007",
             ),
-            self.assertRaisesRegex(OSError, "restore failed"),
+            self.assertRaisesRegex(
+                PresentationError,
+                "restore failed",
+            ) as caught,
         ):
             has_dark_background()
 
-    def test_posix_restore_failure_preserves_keyboard_interrupt_context(
+        self.assertIs(caught.exception.__cause__, restore_error)
+
+    def test_posix_restore_failure_preserves_keyboard_interrupt(
         self,
     ) -> None:
         restore_error = OSError("restore failed")
         modules, _ = fake_posix_modules(restore_error=restore_error)
+        interrupt = KeyboardInterrupt()
 
         with (
             patch.dict(sys.modules, modules),
@@ -478,13 +521,41 @@ class TerminalTests(TestCase):
             patch("os.write", return_value=len("\033]11;?\007")),
             patch(
                 "ansi_footer.terminal._read_posix_response_bytes",
-                side_effect=KeyboardInterrupt,
+                side_effect=interrupt,
             ),
-            self.assertRaisesRegex(OSError, "restore failed") as caught,
+            self.assertRaises(KeyboardInterrupt) as caught,
         ):
             has_dark_background()
 
-        self.assertIsInstance(caught.exception.__context__, KeyboardInterrupt)
+        self.assertIs(caught.exception, interrupt)
+        self.assertEqual(
+            caught.exception.__notes__,
+            [
+                "Terminal input-mode restoration also failed: "
+                "terminal input-mode restoration failed: restore failed"
+            ],
+        )
+
+    def test_posix_cleanup_control_flow_is_not_suppressed(self) -> None:
+        restore_error = SystemExit("stop")
+        modules, _ = fake_posix_modules(restore_error=restore_error)
+        query_error = RuntimeError("query failed")
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch("ansi_footer.terminal.sys.platform", "linux"),
+            patch("ansi_footer.terminal._streams_are_terminals", return_value=True),
+            patch("os.write", return_value=len("\033]11;?\007")),
+            patch(
+                "ansi_footer.terminal._read_posix_response_bytes",
+                side_effect=query_error,
+            ),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            has_dark_background()
+
+        self.assertIs(caught.exception, restore_error)
+        self.assertIs(caught.exception.__context__, query_error)
 
     def test_ctrl_c_interrupts_background_probe_and_restores_terminal(self) -> None:
         if sys.platform == "win32":

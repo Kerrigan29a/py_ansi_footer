@@ -469,6 +469,7 @@ class StyleTests(TestCase):
                 "GroupEtaMode",
                 "LightStyle",
                 "has_dark_background",
+                "PresentationError",
                 "Progress",
                 "ProgressStyle",
                 "Status",

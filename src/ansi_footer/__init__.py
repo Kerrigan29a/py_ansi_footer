@@ -5,6 +5,7 @@
 
 __version__ = "0.3.0"
 
+from ansi_footer._errors import PresentationError
 from ansi_footer.footer import Footer
 from ansi_footer.style import (
     ASCIIStyle,
@@ -44,6 +45,7 @@ __all__ = [
     "has_dark_background",
     "Progress",
     "ProgressStyle",
+    "PresentationError",
     "Status",
     "StatusState",
     "StatusStyle",

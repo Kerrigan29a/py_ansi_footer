@@ -7,6 +7,7 @@ import sys
 from types import TracebackType
 from typing import Protocol, Self, TextIO, TypeVar
 
+from ansi_footer._errors import PresentationError
 from ansi_footer._terminal_io import _write_text
 from ansi_footer.ansi import (
     clear_line,
@@ -81,7 +82,14 @@ class Footer:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        self.finish()
+        if exc is None:
+            self.finish()
+            return
+
+        try:
+            self.finish()
+        except PresentationError as cleanup_error:
+            exc.add_note(f"Footer cleanup also failed: {cleanup_error}")
 
     def add(self, widget: WidgetT) -> WidgetT:
         self._require_open()
@@ -101,7 +109,7 @@ class Footer:
             self._write(save_window_title())
             self._title_phase = _TitlePhase.ACTIVE
         self._write(window_title(title))
-        self._stream.flush()
+        self._flush()
 
     def render(self) -> None:
         self._require_open()
@@ -170,7 +178,7 @@ class Footer:
         else:
             self._write(restore_cursor())
             self._detach_phase = _DetachPhase.INACTIVE
-        self._stream.flush()
+        self._flush()
         self._height = footer_height
         self._footprint_terminal_height = terminal_height
         self._recovery_pending = False
@@ -214,7 +222,7 @@ class Footer:
             self._detach_phase = _DetachPhase.RESTORE_PENDING
             self._write(restore_cursor())
             self._detach_phase = _DetachPhase.FLUSH_PENDING
-        self._stream.flush()
+        self._flush()
         self._height = 0
         self._footprint_terminal_height = None
         self._recovery_pending = False
@@ -228,7 +236,13 @@ class Footer:
                 self.clear()
             elif self._is_terminal:
                 self._write_final_output()
-        finally:
+        except BaseException as error:
+            try:
+                self._restore_title_if_needed()
+            except PresentationError as cleanup_error:
+                error.add_note(f"Footer title restoration also failed: {cleanup_error}")
+            raise
+        else:
             self._restore_title_if_needed()
         self._finished = True
 
@@ -263,14 +277,27 @@ class Footer:
             self._write(restore_cursor())
             self._detach_phase = _DetachPhase.FLUSH_PENDING
 
-        self._stream.flush()
+        self._flush()
         self._height = 0
         self._footprint_terminal_height = None
         self._recovery_pending = False
         self._detach_phase = _DetachPhase.INACTIVE
 
     def _write(self, text: str) -> None:
-        _write_text(self._stream, text)
+        try:
+            _write_text(self._stream, text)
+        except PresentationError:
+            raise
+        except (OSError, ValueError) as error:
+            raise PresentationError(f"terminal write failed: {error}") from error
+
+    def _flush(self) -> None:
+        try:
+            self._stream.flush()
+        except PresentationError:
+            raise
+        except (OSError, ValueError) as error:
+            raise PresentationError(f"terminal flush failed: {error}") from error
 
     @property
     def columns(self) -> int:
@@ -314,7 +341,7 @@ class Footer:
         self.clear()
 
         if self._final_output_flush_pending:
-            self._stream.flush()
+            self._flush()
             self._final_output_flush_pending = False
             return
         if self._final_output_started or not lines:
@@ -324,7 +351,7 @@ class Footer:
         self._final_output_started = True
         self._write(output)
         self._final_output_flush_pending = True
-        self._stream.flush()
+        self._flush()
         self._final_output_flush_pending = False
 
     def _restore_title_if_needed(self) -> None:
@@ -338,7 +365,7 @@ class Footer:
             self._title_phase = _TitlePhase.RESTORE_AMBIGUOUS
             self._write(restore_window_title())
             self._title_phase = _TitlePhase.RESTORE_FLUSH_PENDING
-        self._stream.flush()
+        self._flush()
         self._title_phase = _TitlePhase.INACTIVE
 
     def _require_open(self) -> None:
