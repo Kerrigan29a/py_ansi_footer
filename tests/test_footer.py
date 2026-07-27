@@ -521,6 +521,8 @@ class FooterTests(TestCase):
         footer = Footer(stream=stream, clear_on_exit=False)
         footer.add(Status("Ready", show_elapsed=False))
 
+        self.assertFalse(footer.supports_live_rendering)
+
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
 
@@ -536,9 +538,76 @@ class FooterTests(TestCase):
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
             footer.add(Status("Ready", show_elapsed=False))
+            self.assertFalse(footer.supports_live_rendering)
             footer.render()
 
         self.assertEqual(stream.getvalue(), "")
+
+    def test_live_rendering_capability_is_a_side_effect_free_snapshot(
+        self,
+    ) -> None:
+        stream = FaultyTerminalStringIO()
+        footer = Footer(stream=stream)
+
+        with patch.dict(os.environ, {"TERM": "dumb"}):
+            with (
+                patch(
+                    "ansi_footer.footer._stream_is_terminal",
+                    side_effect=AssertionError("capability was re-probed"),
+                ),
+                patch(
+                    "ansi_footer.footer.enable_windows_virtual_terminal",
+                    side_effect=AssertionError("Windows setup was repeated"),
+                ),
+                patch(
+                    "ansi_footer.footer._terminal_size",
+                    side_effect=AssertionError("geometry was queried"),
+                ),
+                patch(
+                    "ansi_footer.footer.os.environ.get",
+                    side_effect=AssertionError("environment was queried"),
+                ),
+            ):
+                self.assertTrue(footer.supports_live_rendering)
+
+        self.assertEqual(stream.write_calls, 0)
+        self.assertEqual(stream.flush_calls, 0)
+
+    def test_live_rendering_capability_does_not_reprobe_stream(self) -> None:
+        enabled_stream = TerminalStringIO()
+        disabled_stream = StringIO()
+        enabled_footer = Footer(stream=enabled_stream)
+        disabled_footer = Footer(stream=disabled_stream)
+
+        with (
+            patch.object(
+                enabled_stream,
+                "isatty",
+                side_effect=AssertionError("enabled stream was re-probed"),
+            ) as enabled_isatty,
+            patch.object(
+                enabled_stream,
+                "fileno",
+                side_effect=AssertionError("enabled stream was re-probed"),
+            ) as enabled_fileno,
+            patch.object(
+                disabled_stream,
+                "isatty",
+                side_effect=AssertionError("disabled stream was re-probed"),
+            ) as disabled_isatty,
+            patch.object(
+                disabled_stream,
+                "fileno",
+                side_effect=AssertionError("disabled stream was re-probed"),
+            ) as disabled_fileno,
+        ):
+            self.assertTrue(enabled_footer.supports_live_rendering)
+            self.assertFalse(disabled_footer.supports_live_rendering)
+
+        enabled_isatty.assert_not_called()
+        enabled_fileno.assert_not_called()
+        disabled_isatty.assert_not_called()
+        disabled_fileno.assert_not_called()
 
     def test_terminal_detection_prefers_os_isatty_for_file_descriptors(self) -> None:
         stream = FilenoStringIO(123)
@@ -548,6 +617,7 @@ class FooterTests(TestCase):
             patch("os.get_terminal_size", return_value=os.terminal_size((80, 5))),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertTrue(footer.supports_live_rendering)
             footer.add(Status("Ready", show_elapsed=False))
             footer.render()
 
@@ -604,12 +674,14 @@ class FooterTests(TestCase):
             patch("os.get_terminal_size", side_effect=OSError),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertTrue(footer.supports_live_rendering)
             widget = footer.add(SpyColumnsWidget())
             footer.render()
 
         self.assertEqual(stream.getvalue(), "")
         self.assertEqual(widget.columns, [])
         self.assertEqual(footer.columns, 0)
+        self.assertTrue(footer.supports_live_rendering)
 
     def test_render_is_silent_when_only_one_dimension_is_known(self) -> None:
         stream = FilenoStringIO(123)
@@ -667,6 +739,7 @@ class FooterTests(TestCase):
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertTrue(footer.supports_live_rendering)
             footer.add(Status("Ready", show_elapsed=False))
             footer.render()
 
@@ -699,6 +772,7 @@ class FooterTests(TestCase):
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertTrue(footer.supports_live_rendering)
             footer.add(Status("Ready", show_elapsed=False))
             footer.render()
 
@@ -723,6 +797,7 @@ class FooterTests(TestCase):
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertFalse(footer.supports_live_rendering)
             footer.add(Status("Ready", show_elapsed=False))
             footer.render()
 
@@ -747,6 +822,7 @@ class FooterTests(TestCase):
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
         ):
             footer = Footer(stream=stream, clear_on_exit=False)
+            self.assertFalse(footer.supports_live_rendering)
             footer.add(Status("Ready", show_elapsed=False))
             footer.render()
 
@@ -985,6 +1061,8 @@ class FooterTests(TestCase):
         processed: list[int] = []
         presentation_enabled = True
 
+        self.assertTrue(footer.supports_live_rendering)
+
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             try:
                 for value in range(3):
@@ -1002,12 +1080,14 @@ class FooterTests(TestCase):
 
         self.assertEqual(processed, [0, 1, 2])
         self.assertFalse(presentation_enabled)
+        self.assertTrue(footer.supports_live_rendering)
 
         with (
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
             self.assertRaises(PresentationError),
         ):
             footer.finish()
+        self.assertTrue(footer.supports_live_rendering)
 
     def test_render_completes_short_first_write(self) -> None:
         stream = FaultyTerminalStringIO(short_write_at=1)
@@ -1532,6 +1612,7 @@ class FooterTests(TestCase):
         footer.finish()
 
         self.assertEqual(stream.getvalue(), "")
+        self.assertTrue(footer.supports_live_rendering)
 
     def test_add_after_finish_raises_runtime_error(self) -> None:
         footer = Footer(stream=TerminalStringIO())

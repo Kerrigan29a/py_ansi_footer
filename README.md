@@ -137,6 +137,11 @@ updates, invalid arguments, and finished-footer operations remain
 `ValueError` or `RuntimeError` because they indicate programming-contract
 violations.
 
+The caller-owned `presentation_enabled` flag records whether presentation
+should still be attempted after a failure. It is deliberately different from
+`Footer.supports_live_rendering`, which is the immutable capability detected
+when the Footer was constructed.
+
 `PresentationError` derives directly from `Exception`, not `OSError`. Code
 written for earlier releases that catches footer-originated `OSError` should
 catch `PresentationError` instead. The original `OSError`, `ValueError`, or
@@ -332,6 +337,14 @@ restore after a completed reset, or only retry a flush.
 When the stream is not a TTY, `Footer.render()`, `Footer.clear()`, and
 `Footer.set_title()` do nothing. They do not emit ANSI sequences or final footer
 output.
+
+`Footer.supports_live_rendering` exposes this live-output capability decision
+immediately after construction. A false value is sufficient to skip
+orchestration needed only for live progress. A true value only permits attempts:
+it does not guarantee complete geometry, visible widget output, sufficient
+terminal height, successful future I/O, or an unfinished Footer. The property
+does not re-probe and remains unchanged after `PresentationError` or
+`Footer.finish()`.
 
 `Footer.columns` exposes the terminal width observed during the last successful
 render. It is `0` before the first successful render and remains `0` when output

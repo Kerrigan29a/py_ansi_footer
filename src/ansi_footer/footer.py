@@ -300,6 +300,12 @@ class Footer:
             raise PresentationError(f"terminal flush failed: {error}") from error
 
     @property
+    def supports_live_rendering(self) -> bool:
+        """Whether live-output capability was detected at construction."""
+
+        return self._is_terminal
+
+    @property
     def columns(self) -> int:
         """Terminal width observed during the last successful render.
 
