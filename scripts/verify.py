@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("src", "tests", "examples", "scripts")
 EXAMPLES = (
+    ROOT / "examples" / "dynamic_pipeline.py",
     ROOT / "examples" / "simple.py",
     ROOT / "examples" / "thread_pool.py",
 )

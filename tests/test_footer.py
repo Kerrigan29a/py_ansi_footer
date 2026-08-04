@@ -15,6 +15,7 @@ from ansi_footer import (
     Footer,
     PresentationError,
     Segment,
+    Slot,
     StatusStyle,
     Style,
 )
@@ -1172,6 +1173,23 @@ class FooterTests(TestCase):
                 "\033[5;1H\r\033[2KOnly"
                 "\033[4;1H"
             )
+        )
+
+    def test_render_clears_slot_row_when_slot_becomes_empty(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        slot = footer.add(Slot())
+        slot.set(Text("Temporary", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            clear_start = len(stream.getvalue())
+            slot.clear()
+            footer.render()
+
+        self.assertEqual(
+            stream.getvalue()[clear_start:],
+            "\0337\033[r\033[5;1H\r\033[2K\033[r\0338",
         )
 
     def test_clear_preserves_normal_output_cursor(self) -> None:

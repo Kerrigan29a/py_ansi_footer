@@ -4,7 +4,7 @@
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from queue import Empty, Queue
-from threading import Event, current_thread, local
+from threading import Event, RLock, current_thread, local
 from typing import Any, Self
 from unicodedata import east_asian_width
 from unittest import TestCase
@@ -34,6 +34,7 @@ from ansi_footer.widgets import (
     GroupAny,
     GroupEtaMode,
     Progress,
+    Slot,
     Status,
     StatusState,
     Text,
@@ -142,6 +143,26 @@ class LockProbe:
             return TIMEOUT
 
 
+class ReentrantLockProbe:
+    def __init__(self) -> None:
+        self._lock = RLock()
+        self.depth = 0
+
+    def __enter__(self) -> Self:
+        self._lock.acquire()
+        self.depth += 1
+        return self
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: object,
+    ) -> None:
+        self.depth -= 1
+        self._lock.release()
+
+
 def visible_columns(text: str) -> int:
     return cell_width(text)
 
@@ -157,9 +178,11 @@ class SpyWidget:
     def __init__(self, lines: list[str]) -> None:
         self.lines = lines
         self.columns: list[int] = []
+        self.styles: list[Style] = []
 
     def view(self, columns: int, style: Style) -> list[str]:
         self.columns.append(columns)
+        self.styles.append(style)
         return self.lines
 
 
@@ -174,6 +197,17 @@ class BlockingWidget:
         if not self.release.wait(THREAD_TIMEOUT):
             raise TimeoutError("blocking widget was not released")
         return [self.line]
+
+
+class ReentrantCleanupWidget:
+    def __init__(self, on_cleanup: Callable[[], None]) -> None:
+        self._on_cleanup = on_cleanup
+
+    def view(self, columns: int, style: Style) -> list[str]:
+        return ["Old"]
+
+    def __del__(self) -> None:
+        self._on_cleanup()
 
 
 class EtaSpyWidget(SpyWidget):
@@ -475,6 +509,7 @@ class StyleTests(TestCase):
                 "Status",
                 "StatusState",
                 "StatusStyle",
+                "Slot",
                 "Segment",
                 "Style",
                 "Text",
@@ -496,6 +531,7 @@ class StyleTests(TestCase):
                 "GroupAny",
                 "GroupEtaMode",
                 "Progress",
+                "Slot",
                 "Status",
                 "StatusState",
                 "Text",
@@ -1204,6 +1240,118 @@ class AnsiTests(TestCase):
         self.assertEqual(restore_window_title(), "\033[23;2t")
 
 
+class SlotTests(TestCase):
+    def test_empty_slot_renders_no_lines(self) -> None:
+        self.assertEqual(Slot().view(80, DEFAULT_STYLE), [])
+
+    def test_set_returns_exact_widget_and_delegates_view(self) -> None:
+        slot = Slot()
+        widget = SpyWidget(["Task"])
+
+        result = slot.set(widget)
+
+        self.assertIs(result, widget)
+        self.assertEqual(slot.view(20, DEFAULT_STYLE), ["Task"])
+        self.assertEqual(widget.columns, [20])
+        self.assertEqual(widget.styles, [DEFAULT_STYLE])
+
+    def test_replacement_does_not_mutate_displaced_widget(self) -> None:
+        slot = Slot()
+        displaced = slot.set(Status("Old", show_elapsed=False))
+
+        slot.set(Text("New", show_elapsed=False))
+
+        self.assertIs(displaced.state, StatusState.RUNNING)
+        self.assertEqual(slot.view(80, DEFAULT_STYLE), ["New"])
+
+    def test_clear_is_idempotent(self) -> None:
+        slot = Slot()
+        slot.set(Text("Task", show_elapsed=False))
+
+        slot.clear()
+        slot.clear()
+
+        self.assertEqual(slot.view(80, DEFAULT_STYLE), [])
+
+    def test_constructor_does_not_accept_a_child(self) -> None:
+        slot_type: Any = Slot
+
+        with self.assertRaises(TypeError):
+            slot_type(Text("Task", show_elapsed=False))
+
+    def test_child_is_not_exposed(self) -> None:
+        slot = Slot()
+        slot.set(Status("Task", show_elapsed=False))
+
+        self.assertFalse(hasattr(slot, "child"))
+        self.assertFalse(hasattr(slot, "state"))
+
+    def test_direct_self_assignment_preserves_existing_child(self) -> None:
+        slot = Slot()
+        original = slot.set(Text("Original", show_elapsed=False))
+
+        with self.assertRaisesRegex(ValueError, "cannot contain itself"):
+            slot.set(slot)
+
+        self.assertEqual(slot.view(80, DEFAULT_STYLE), ["Original"])
+        self.assertIs(slot.set(original), original)
+
+    def test_set_does_not_wait_for_an_in_flight_child_view(self) -> None:
+        slot = Slot()
+        blocking = slot.set(BlockingWidget("Old"))
+        replacement = Text("New", show_elapsed=False)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rendered = pool.submit(slot.view, 80, DEFAULT_STYLE)
+            child_entered = blocking.entered.wait(THREAD_TIMEOUT)
+            replaced = pool.submit(slot.set, replacement)
+            try:
+                _completed, pending = wait((replaced,), timeout=THREAD_TIMEOUT)
+                replacement_completed_before_release = not pending
+            finally:
+                blocking.release.set()
+
+        self.assertTrue(child_entered)
+        self.assertTrue(replacement_completed_before_release)
+        self.assertIs(future_outcome(replaced), replacement)
+        self.assertEqual(future_outcome(rendered), ["Old"])
+        self.assertEqual(slot.view(80, DEFAULT_STYLE), ["New"])
+
+    def test_replacement_releases_displaced_child_after_lock(self) -> None:
+        slot = Slot()
+        probe = ReentrantLockProbe()
+        cleanup_depths: list[int] = []
+        cleanup_views: list[list[str]] = []
+
+        def cleanup() -> None:
+            cleanup_depths.append(probe.depth)
+            cleanup_views.append(slot.view(80, DEFAULT_STYLE))
+
+        with patch.object(slot, "_lock", probe):
+            slot.set(ReentrantCleanupWidget(cleanup))
+            slot.set(Text("New", show_elapsed=False))
+
+        self.assertEqual(cleanup_depths, [0])
+        self.assertEqual(cleanup_views, [["New"]])
+
+    def test_clear_releases_displaced_child_after_lock(self) -> None:
+        slot = Slot()
+        probe = ReentrantLockProbe()
+        cleanup_depths: list[int] = []
+        cleanup_views: list[list[str]] = []
+
+        def cleanup() -> None:
+            cleanup_depths.append(probe.depth)
+            cleanup_views.append(slot.view(80, DEFAULT_STYLE))
+
+        with patch.object(slot, "_lock", probe):
+            slot.set(ReentrantCleanupWidget(cleanup))
+            slot.clear()
+
+        self.assertEqual(cleanup_depths, [0])
+        self.assertEqual(cleanup_views, [[]])
+
+
 class GroupTests(TestCase):
     def test_group_rejects_removed_width_parameter(self) -> None:
         group_type: Any = Group
@@ -1267,6 +1415,31 @@ class GroupTests(TestCase):
                 "╰ Task 2",
             ],
         )
+
+    def test_group_prefixes_only_children_that_render_lines(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(SpyWidget([]))
+        group.add(SpyWidget(["One"]))
+        group.add(SpyWidget([]))
+        group.add(SpyWidget(["Two", "Detail"]))
+        group.add(SpyWidget([]))
+
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE),
+            [
+                "⠋ Tasks",
+                "├ One",
+                "╰ Two",
+                "  Detail",
+            ],
+        )
+
+    def test_group_with_only_zero_line_children_renders_only_status(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(SpyWidget([]))
+        group.add(Slot())
+
+        self.assertEqual(group.view(80, DEFAULT_STYLE), ["⠋ Tasks"])
 
     def test_group_child_contains_open_segment_format(self) -> None:
         group = Group("Tasks", show_elapsed=False)
@@ -1387,6 +1560,34 @@ class GroupTests(TestCase):
 
         self.assertIs(group.state, StatusState.SUCCESS)
         self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{SUCCESS_MARKER} Done")
+
+    def test_group_explicit_finish_does_not_inspect_children(self) -> None:
+        cases = (
+            ("finish_as_success", StatusState.SUCCESS),
+            ("finish_as_failure", StatusState.FAILURE),
+            ("finish_as_interrupted", StatusState.INTERRUPTED),
+        )
+
+        for finish_name, expected_state in cases:
+            with self.subTest(finish=finish_name):
+                group = Group("Tasks", show_elapsed=False)
+                group.add(Status("Still running", show_elapsed=False))
+
+                getattr(group, finish_name)()
+
+                self.assertIs(group.state, expected_state)
+
+    def test_group_explicit_finish_is_a_single_terminal_transition(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+
+        group.finish_as_success()
+
+        with self.assertRaises(RuntimeError):
+            group.finish_as_failure()
+        with self.assertRaises(RuntimeError):
+            group.update("Done")
+        with self.assertRaises(RuntimeError):
+            group.add(Text("Late", show_elapsed=False))
 
     def test_group_update_after_finish_raises_runtime_error(self) -> None:
         group = Group("Tasks", show_elapsed=False)
@@ -1542,6 +1743,76 @@ class GroupTests(TestCase):
         group.finish_as_all_success()
 
         self.assertIs(group.state, StatusState.SUCCESS)
+
+    def test_zero_line_stateful_child_participates_in_group_policy(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(ExternalStatefulWidget([], StatusState.SUCCESS))
+
+        group.finish_as_all_success()
+
+        self.assertIs(group.state, StatusState.SUCCESS)
+        self.assertEqual(group.view(80, DEFAULT_STYLE), [f"{SUCCESS_MARKER} Tasks"])
+
+    def test_stateful_widget_inside_slot_does_not_participate_in_group_policy(
+        self,
+    ) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        slot = group.add(Slot())
+        child = slot.set(Status("Task", show_elapsed=False))
+        child.finish_as_success()
+
+        with self.assertRaisesRegex(RuntimeError, "no stateful widgets"):
+            group.finish_as_all_success()
+
+        self.assertIs(group.state, StatusState.RUNNING)
+
+    def test_zero_line_stateful_child_participates_in_group_eta(self) -> None:
+        group = GroupAll(
+            "Tasks",
+            eta_mode=GroupEtaMode.PARALLEL,
+            show_elapsed=False,
+        )
+        child = group.add(EtaSpyWidget([], 7))
+
+        self.assertEqual(group.eta_seconds(), 7)
+        child.set_state(StatusState.SUCCESS)
+        group.finish()
+
+        self.assertIs(group.state, StatusState.SUCCESS)
+        self.assertEqual(group.eta_seconds(), 7)
+        lines = group.view(30, DEFAULT_STYLE)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(f"{SUCCESS_MARKER} Tasks"))
+        self.assertTrue(lines[0].endswith("(℮ 00:00:07)"))
+
+    def test_stateful_widget_inside_slot_is_ignored_by_fixed_group_policies(
+        self,
+    ) -> None:
+        groups = (
+            GroupAll(
+                "Tasks",
+                eta_mode=GroupEtaMode.PARALLEL,
+                show_elapsed=False,
+            ),
+            GroupAny("Tasks", show_elapsed=False),
+        )
+
+        for group in groups:
+            with self.subTest(group=type(group).__name__):
+                slot = group.add(Slot())
+                child = slot.set(
+                    EtaSpyWidget(
+                        ["Task"],
+                        7,
+                        state=StatusState.SUCCESS,
+                    )
+                )
+
+                self.assertIsNone(group.eta_seconds())
+                with self.assertRaisesRegex(RuntimeError, "no stateful widgets"):
+                    group.finish()
+                self.assertEqual(child.eta_calls, 0)
+                self.assertIs(group.state, StatusState.RUNNING)
 
     def test_group_finish_from_children_requires_a_stateful_child(self) -> None:
         group = Group("Tasks", show_elapsed=False)
@@ -1935,6 +2206,9 @@ class GroupTests(TestCase):
 
         self.assertFalse(hasattr(group, "finish_as_all_success"))
         self.assertFalse(hasattr(group, "finish_as_any_success"))
+        self.assertFalse(hasattr(group, "finish_as_success"))
+        self.assertFalse(hasattr(group, "finish_as_failure"))
+        self.assertFalse(hasattr(group, "finish_as_interrupted"))
 
     def test_group_any_eta_uses_fastest_known_child(self) -> None:
         group = GroupAny("Tasks", show_elapsed=False)
@@ -2183,6 +2457,9 @@ class GroupTests(TestCase):
 
         self.assertFalse(hasattr(group, "finish_as_all_success"))
         self.assertFalse(hasattr(group, "finish_as_any_success"))
+        self.assertFalse(hasattr(group, "finish_as_success"))
+        self.assertFalse(hasattr(group, "finish_as_failure"))
+        self.assertFalse(hasattr(group, "finish_as_interrupted"))
 
 
 class ProgressTests(TestCase):

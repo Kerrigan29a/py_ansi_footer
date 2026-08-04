@@ -27,6 +27,7 @@ from ansi_footer.widgets import (
     GroupAny,
     GroupEtaMode,
     Progress,
+    Slot,
     Status,
     Text,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "Progress",
     "ProgressStyle",
     "PresentationError",
+    "Slot",
     "Status",
     "StatusState",
     "StatusStyle",

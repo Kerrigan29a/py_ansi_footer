@@ -77,11 +77,16 @@ class _GroupBase:
         tree_columns = cell_width(style.tree.branch.render())
         child_columns = max(0, columns - tree_columns)
 
-        for index, widget in enumerate(widgets):
-            is_last = index == len(widgets) - 1
+        visible_children: list[list[str]] = []
+        for widget in widgets:
+            child_lines = widget.view(child_columns, style)
+            if child_lines:
+                visible_children.append(child_lines)
+
+        for index, child_lines in enumerate(visible_children):
+            is_last = index == len(visible_children) - 1
             first_prefix = style.tree.last if is_last else style.tree.branch
             next_prefix = style.tree.indent if is_last else style.tree.continuation
-            child_lines = widget.view(child_columns, style)
 
             for child_index, line in enumerate(child_lines):
                 prefix = first_prefix if child_index == 0 else next_prefix
@@ -127,6 +132,18 @@ class _GroupBase:
 
 class Group(_GroupBase):
     """Stateful visual group for nested live widgets."""
+
+    def finish_as_success(self) -> None:
+        with self._finish_transition():
+            self._status.finish_as_success()
+
+    def finish_as_failure(self) -> None:
+        with self._finish_transition():
+            self._status.finish_as_failure()
+
+    def finish_as_interrupted(self) -> None:
+        with self._finish_transition():
+            self._status.finish_as_interrupted()
 
     def finish_as_all_success(self) -> None:
         self._finish_as_all_success()

@@ -56,6 +56,8 @@ with Footer(clear_on_exit=False, style=ASCIIStyle()) as footer:
 
 Runnable examples:
 
+- [examples/dynamic_pipeline.py](examples/dynamic_pipeline.py): sequentially
+  replaces the widget in one stable footer position.
 - [examples/simple.py](examples/simple.py): sequential task simulation.
 - [examples/thread_pool.py](examples/thread_pool.py): worker tasks update their
   own progress bars while the main thread renders.
@@ -72,7 +74,7 @@ Runnable examples:
 - style distribution.
 
 Widgets own data and state. A widget implements `view(columns, style)` and
-returns one or more strings for the footer to draw. Widget rendering can be
+returns zero or more strings for the footer to draw. Widget rendering can be
 tested without a real terminal because the terminal boundary stays in `Footer`.
 
 `Footer.finish()` only closes the terminal representation. It clears the live
@@ -95,6 +97,7 @@ from ansi_footer import (
     GroupAny,
     PresentationError,
     Progress,
+    Slot,
     Status,
     Text,
 )
@@ -218,6 +221,46 @@ terminal progress and elapsed time. A conventional success at `current ==
 total` has ETA zero. An early success, failure, or interruption may retain a
 nonzero ETA, which preserves useful context for later analysis.
 
+### Slot
+
+`Slot` keeps one stable visual position while its widget changes:
+
+```python
+from ansi_footer import Footer, Progress, Slot, Status
+
+with Footer() as footer:
+    operation = footer.add(Slot())
+
+    scan = operation.set(Status("Scanning"))
+    footer.render()
+    scan.finish_as_success()
+
+    copy = operation.set(Progress(label="Copying", total=10))
+    copy.advance()
+    footer.render()
+
+    operation.clear()
+    footer.render()
+```
+
+`Slot()` starts empty, so its `view()` returns no lines. `set(widget)` publishes
+the widget and returns that exact object. `clear()` is idempotent. The
+application keeps the returned object and remains responsible for updating and
+finishing it.
+
+`Slot` only delegates visual rendering. It does not expose or forward child
+state, ETA, elapsed time, or lifecycle operations. A stateful widget inside a
+slot therefore does not participate in a parent group's aggregate policy.
+
+Slot membership is thread-safe. A render snapshots the current widget and calls
+its `view()` without holding the slot lock. Consequently, `set()` or `clear()`
+can complete while an older render is still running, and that render may finish
+with the previous widget. Publishing membership does not wait for prior renders
+to become quiescent.
+
+A slot cannot contain itself directly. Indirect cycles between slots or other
+composite widgets are unsupported.
+
 ### Group
 
 `Group` visually nests widgets under a stateful status line:
@@ -246,14 +289,22 @@ Use:
 - `GroupAny` when parallel alternatives race and the group succeeds if any
   stateful child succeeds.
 
-`Group.finish_as_all_success()` and `Group.finish_as_any_success()` derive the
-group state from finished stateful children. `GroupAll.finish()` and
-`GroupAny.finish()` apply their fixed policy.
+Plain `Group` can finish explicitly with `finish_as_success()`,
+`finish_as_failure()`, or `finish_as_interrupted()`. These methods do not inspect
+or modify children. It can instead use `finish_as_all_success()` or
+`finish_as_any_success()` to derive its result from finished stateful children.
+`GroupAll.finish()` and `GroupAny.finish()` apply their fixed policy.
 
 Group policy ignores stateless children such as `Text`. A child participates
 when its `state` attribute is a `StatusState`. While a group is running, a
 still-running stateful child with callable
 `eta_seconds() -> float | None` also participates in group ETA.
+
+Groups assign tree prefixes after filtering children that return no lines.
+Zero-line children do not leave empty branches or change which visible child
+gets the final branch marker. This filtering is visual only: a direct zero-line
+stateful child still participates in group state and ETA. A stateful widget
+inside `Slot` does not, because the slot itself is stateless.
 
 Running stateful children raise `RuntimeError` during group finish because the
 result is not decided yet.
