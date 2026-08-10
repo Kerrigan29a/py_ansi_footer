@@ -212,7 +212,13 @@ class Progress:
             self._state.finish_as_interrupted()
             self._elapsed.stop()
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         with self._lock:
             current = self._current
             total = self._total
@@ -222,7 +228,10 @@ class Progress:
             show_eta = self._show_eta
             elapsed_seconds = self._elapsed.elapsed_seconds()
             elapsed = self._elapsed.text_for(elapsed_seconds)
-            marker = self._state.marker_segment(style)
+            marker = self._state.marker_segment(
+                style,
+                animation_step=animation_step,
+            )
 
         if columns <= 0:
             return [""]

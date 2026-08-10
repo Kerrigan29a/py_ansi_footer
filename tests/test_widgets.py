@@ -179,10 +179,18 @@ class SpyWidget:
         self.lines = lines
         self.columns: list[int] = []
         self.styles: list[Style] = []
+        self.animation_steps: list[int | None] = []
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         self.columns.append(columns)
         self.styles.append(style)
+        self.animation_steps.append(animation_step)
         return self.lines
 
 
@@ -192,7 +200,13 @@ class BlockingWidget:
         self.entered = Event()
         self.release = Event()
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         self.entered.set()
         if not self.release.wait(THREAD_TIMEOUT):
             raise TimeoutError("blocking widget was not released")
@@ -203,7 +217,13 @@ class ReentrantCleanupWidget:
     def __init__(self, on_cleanup: Callable[[], None]) -> None:
         self._on_cleanup = on_cleanup
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         return ["Old"]
 
     def __del__(self) -> None:
@@ -1067,6 +1087,42 @@ class StatusTests(TestCase):
             status.view(80, DEFAULT_STYLE), [f"{NEXT_RUNNING_MARKER} Starting"]
         )
 
+    def test_explicit_animation_step_does_not_advance_direct_views(self) -> None:
+        status = Status("Starting", show_elapsed=False)
+
+        self.assertEqual(
+            status.view(80, DEFAULT_STYLE, animation_step=3),
+            ["⠸ Starting"],
+        )
+        self.assertEqual(
+            status.view(80, DEFAULT_STYLE, animation_step=3),
+            ["⠸ Starting"],
+        )
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠋ Starting"])
+
+    def test_direct_animation_step_is_not_normalized_by_previous_style(self) -> None:
+        two_frames = Style(
+            status=StatusStyle(
+                running=(Segment("a"), Segment("b")),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
+            )
+        )
+        three_frames = Style(
+            status=StatusStyle(
+                running=(Segment("a"), Segment("b"), Segment("c")),
+                success=Segment("+"),
+                failure=Segment("x"),
+                interrupted=Segment("!"),
+            )
+        )
+        status = Status("Starting", show_elapsed=False)
+
+        self.assertEqual(status.view(80, two_frames), ["a Starting"])
+        self.assertEqual(status.view(80, two_frames), ["b Starting"])
+        self.assertEqual(status.view(80, three_frames), ["c Starting"])
+
     def test_status_uses_supplied_style_markers(self) -> None:
         style = Style(
             status=StatusStyle(
@@ -1255,6 +1311,16 @@ class SlotTests(TestCase):
         self.assertEqual(widget.columns, [20])
         self.assertEqual(widget.styles, [DEFAULT_STYLE])
 
+    def test_slot_forwards_explicit_animation_step(self) -> None:
+        slot = Slot()
+        widget = slot.set(SpyWidget(["Task"]))
+
+        self.assertEqual(
+            slot.view(20, DEFAULT_STYLE, animation_step=5),
+            ["Task"],
+        )
+        self.assertEqual(widget.animation_steps, [5])
+
     def test_replacement_does_not_mutate_displaced_widget(self) -> None:
         slot = Slot()
         displaced = slot.set(Status("Old", show_elapsed=False))
@@ -1387,6 +1453,16 @@ class GroupTests(TestCase):
         group = Group("Tasks", show_elapsed=False)
 
         self.assertEqual(group.view(80, DEFAULT_STYLE), ["⠋ Tasks"])
+
+    def test_group_uses_and_forwards_explicit_animation_step(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        child = group.add(SpyWidget(["Task"]))
+
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE, animation_step=4),
+            ["⠼ Tasks", "╰ Task"],
+        )
+        self.assertEqual(child.animation_steps, [4])
 
     def test_group_elapsed_is_shown_by_default(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -2474,6 +2550,23 @@ class ProgressTests(TestCase):
 
         self.assertNotIsInstance(progress, Status)
         self.assertFalse(hasattr(progress, "text"))
+
+    def test_progress_uses_explicit_animation_step_without_consuming_fallback(
+        self,
+    ) -> None:
+        progress = Progress(
+            show_elapsed=False,
+            show_eta=False,
+            label="Download",
+            total=10,
+        )
+
+        self.assertTrue(
+            progress.view(30, DEFAULT_STYLE, animation_step=3)[0].startswith(
+                "⠸ Download"
+            )
+        )
+        self.assertTrue(progress.view(30, DEFAULT_STYLE)[0].startswith("⠋ Download"))
 
     def test_total_must_be_positive_integer(self) -> None:
         invalid_totals: list[Any] = [True, 1.5, "10"]

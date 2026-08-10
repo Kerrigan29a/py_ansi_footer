@@ -73,9 +73,25 @@ Runnable examples:
 - stream capability checks;
 - style distribution.
 
-Widgets own data and state. A widget implements `view(columns, style)` and
-returns zero or more strings for the footer to draw. Widget rendering can be
-tested without a real terminal because the terminal boundary stays in `Footer`.
+Widgets own data and state. A widget implements
+`view(columns, style, *, animation_step=None)` and returns zero or more strings
+for the footer to draw. `Footer` supplies one unbounded animation step for the
+complete render; container widgets must forward it to their children. Each
+animated widget maps the step to its own frame sequence. Widget rendering can
+be tested without a real terminal because the terminal boundary stays in
+`Footer`.
+
+Custom widgets written for the earlier two-argument protocol must accept the
+new optional keyword. A widget that delegates rendering should forward it:
+
+```python
+def view(self, columns, style, *, animation_step=None):
+    return self.child.view(
+        columns,
+        style,
+        animation_step=animation_step,
+    )
+```
 
 `Footer.finish()` only closes the terminal representation. It clears the live
 area, or writes the current widget output as normal terminal output when
@@ -454,6 +470,10 @@ Built-in widgets synchronize access to their own mutable state, so `update()`,
 membership, then views group status and each listed child independently; it does
 not provide one atomic snapshot across child widgets.
 
+`animation_step` is an immutable, zero-based render counter and may be forwarded
+explicitly across threads. There is no ambient thread-local or context-local
+render state.
+
 `Footer` is a terminal writer, not a scheduler. Call `render()`, `clear()`,
 `finish()`, and `set_title()` from one coordinator thread, or guard those calls
 with an application lock.
@@ -489,6 +509,19 @@ group tree prefixes, pending progress cells, and ellipses.
 Stateful widgets use an animated one-cell braille marker while running:
 `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧`. Terminal states use `✓` for success, `✗` for failure,
 and `!` for interruption.
+
+All running built-in widgets in one `Footer.render()` receive the same animation
+step, including group headers, nested children, and current `Slot` content. Each
+widget selects its frame with `animation_step % len(frames)`, so animations may
+use different frame counts. The step advances once after every successful widget
+traversal. A widget-view exception does not advance it; a later fitting or
+terminal-output failure does not roll it back. Different `Footer` instances keep
+independent counters.
+
+A direct widget `view()` that omits `animation_step` uses and advances that
+widget's standalone counter. Footer and standalone counters are independent, so
+switching between the two rendering modes may repeat a marker frame. Final
+output uses the Footer's current step without advancing it.
 
 The default progress style uses `━` for completed cells, `╸` for the head, and
 `─` for pending cells. `ProgressStyle.head` is always the last completed cell

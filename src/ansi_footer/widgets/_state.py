@@ -17,16 +17,26 @@ class StatusState(Enum):
 class Stateful:
     def __init__(self) -> None:
         self.state = StatusState.RUNNING
-        self._marker_index = 0
+        self._standalone_animation_step = 0
 
     @property
     def is_running(self) -> bool:
         return self.state is StatusState.RUNNING
 
-    def marker_segment(self, style: Style) -> Segment:
-        segment = _marker_for(style, self.state, self._marker_index)
-        if self.is_running:
-            self._marker_index = (self._marker_index + 1) % len(style.status.running)
+    def marker_segment(
+        self,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> Segment:
+        step = (
+            self._standalone_animation_step
+            if animation_step is None
+            else animation_step
+        )
+        segment = _marker_for(style, self.state, step)
+        if self.is_running and animation_step is None:
+            self._standalone_animation_step += 1
         return segment
 
     def require_running(self) -> None:
@@ -46,9 +56,9 @@ class Stateful:
         self.state = StatusState.INTERRUPTED
 
 
-def _marker_for(style: Style, state: StatusState, index: int) -> Segment:
+def _marker_for(style: Style, state: StatusState, animation_step: int) -> Segment:
     if state is StatusState.RUNNING:
-        return style.status.running[index % len(style.status.running)]
+        return style.status.running[animation_step % len(style.status.running)]
     if state is StatusState.SUCCESS:
         return style.status.success
     if state is StatusState.FAILURE:

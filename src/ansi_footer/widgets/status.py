@@ -57,18 +57,34 @@ class Status:
             self._state.finish_as_interrupted()
             self._elapsed.stop()
 
-    def view(self, columns: int, style: Style) -> list[str]:
-        return self._view_with_suffix(columns, [], style)
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
+        return self._view_with_suffix(
+            columns,
+            [],
+            style,
+            animation_step=animation_step,
+        )
 
     def _view_with_suffix(
         self,
         columns: int,
         suffix: list[Segment],
         style: Style,
+        *,
+        animation_step: int | None = None,
     ) -> list[str]:
         with self._lock:
             content_segment = self._content
-            marker = self._state.marker_segment(style)
+            marker = self._state.marker_segment(
+                style,
+                animation_step=animation_step,
+            )
             elapsed = self._elapsed.text()
         content = [marker]
         if cell_width(content_segment.render()) > 0:

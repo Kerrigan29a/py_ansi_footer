@@ -4,6 +4,7 @@
 import os
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from types import ModuleType
 from typing import Any
@@ -13,6 +14,7 @@ from unittest.mock import patch
 from ansi_footer import (
     DEFAULT_STYLE,
     Footer,
+    Group,
     PresentationError,
     Segment,
     Slot,
@@ -27,22 +29,97 @@ from ansi_footer.widgets import Status, Text
 class LinesWidget:
     def __init__(self, lines: list[str]) -> None:
         self.lines = lines
+        self.animation_steps: list[int | None] = []
 
     def update(self, message: object) -> None:
         if isinstance(message, list):
             self.lines = [str(line) for line in message]
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
+        self.animation_steps.append(animation_step)
         return self.lines
 
 
 class SpyColumnsWidget:
     def __init__(self) -> None:
         self.columns: list[int] = []
+        self.animation_steps: list[int | None] = []
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         self.columns.append(columns)
+        self.animation_steps.append(animation_step)
         return ["Running"]
+
+
+class FailOnceWidget:
+    def __init__(self) -> None:
+        self._failed = False
+
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
+        if not self._failed:
+            self._failed = True
+            raise RuntimeError("view failed")
+        return []
+
+
+class ThreadDelegatingWidget:
+    def __init__(self, status: Status) -> None:
+        self._status = status
+
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(
+                self._status.view,
+                columns,
+                style,
+                animation_step=animation_step,
+            ).result()
+
+
+class ThreeFrameSpinnerWidget:
+    _FRAMES = ("A", "B", "C")
+
+    def __init__(self) -> None:
+        self.animation_steps: list[int] = []
+        self.rendered_frames: list[str] = []
+
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
+        if animation_step is None:
+            raise AssertionError("Footer must supply an animation step")
+        frame = self._FRAMES[animation_step % len(self._FRAMES)]
+        self.animation_steps.append(animation_step)
+        self.rendered_frames.append(frame)
+        return [frame]
 
 
 class TerminalStringIO(StringIO):
@@ -345,6 +422,93 @@ class FooterTests(TestCase):
             "\033[3;1H",
         )
 
+    def test_render_uses_one_step_for_existing_and_late_slot_widgets(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(Status("Existing", show_elapsed=False))
+        slot = footer.add(Slot())
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            slot.set(Status("Late", show_elapsed=False))
+            start = len(stream.getvalue())
+            footer.render()
+
+        output = stream.getvalue()[start:]
+        self.assertIn("⠙ Existing", output)
+        self.assertIn("⠙ Late", output)
+
+    def test_render_shares_step_with_nested_group_and_slot_content(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        group = footer.add(Group("Group", show_elapsed=False))
+        group.add(Status("Existing", show_elapsed=False))
+        slot = group.add(Slot())
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}):
+            footer.render()
+            footer.render()
+            slot.set(Status("Late", show_elapsed=False))
+            start = len(stream.getvalue())
+            footer.render()
+
+        output = stream.getvalue()[start:]
+        self.assertIn("⠹ Group", output)
+        self.assertIn("⠹ Existing", output)
+        self.assertIn("⠹ Late", output)
+
+    def test_footer_instances_advance_animation_steps_independently(self) -> None:
+        first_stream = TerminalStringIO()
+        second_stream = TerminalStringIO()
+        first = Footer(stream=first_stream, clear_on_exit=False)
+        second = Footer(stream=second_stream, clear_on_exit=False)
+        first.add(Status("First", show_elapsed=False))
+        second.add(Status("Second", show_elapsed=False))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            first.render()
+            first.render()
+            second.render()
+
+        self.assertIn("⠋ Second", second_stream.getvalue())
+
+    def test_render_passes_step_to_custom_widgets_once_per_call(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(SpyColumnsWidget())
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+            footer.render()
+
+        self.assertEqual(widget.animation_steps, [0, 1])
+
+    def test_render_passes_unbounded_steps_to_custom_spinner(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        widget = footer.add(ThreeFrameSpinnerWidget())
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            for _ in range(10):
+                footer.render()
+
+        self.assertEqual(widget.animation_steps, list(range(10)))
+        self.assertEqual(widget.rendered_frames, list("ABCABCABCA"))
+
+    def test_custom_widget_can_forward_step_across_threads(self) -> None:
+        stream = TerminalStringIO()
+        status = Status("Threaded", show_elapsed=False)
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠋ Threaded"])
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠙ Threaded"])
+        footer = Footer(stream=stream, clear_on_exit=False)
+        footer.add(ThreadDelegatingWidget(status))
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertIn("⠋ Threaded", stream.getvalue())
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠹ Threaded"])
+
     def test_render_passes_display_style_to_widgets(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(
@@ -412,12 +576,29 @@ class FooterTests(TestCase):
 
         self.assertEqual(footer.columns, 80)
 
+    def test_failed_widget_view_does_not_advance_animation_step(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, clear_on_exit=False)
+        observed = footer.add(LinesWidget(["Ready"]))
+        footer.add(FailOnceWidget())
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+            self.assertRaisesRegex(RuntimeError, "view failed"),
+        ):
+            footer.render()
+
+        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(observed.animation_steps, [0, 0])
+
     def test_columns_ignore_failed_live_output_and_commit_retry(self) -> None:
         for failure in ("write", "flush"):
             with self.subTest(failure=failure):
                 stream = FaultyTerminalStringIO()
                 footer = Footer(stream=stream, clear_on_exit=False)
-                footer.add(LinesWidget(["Ready"]))
+                widget = footer.add(LinesWidget(["Ready"]))
 
                 with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
                     footer.render()
@@ -439,6 +620,7 @@ class FooterTests(TestCase):
                     footer.render()
 
                 self.assertEqual(footer.columns, 100)
+                self.assertEqual(widget.animation_steps, [0, 1, 2])
 
     def test_columns_ignore_failed_clear_from_empty_render(self) -> None:
         stream = TerminalStringIO()
@@ -458,6 +640,11 @@ class FooterTests(TestCase):
 
         self.assertEqual(footer.columns, 80)
 
+        with patch.dict(os.environ, {"COLUMNS": "100", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(widget.animation_steps, [0, 1, 2])
+
     def test_columns_commit_successful_empty_render(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
@@ -471,11 +658,12 @@ class FooterTests(TestCase):
             footer.render()
 
         self.assertEqual(footer.columns, 120)
+        self.assertEqual(widget.animation_steps, [0, 1])
 
     def test_columns_commit_nonempty_render_hidden_by_fitting(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(LinesWidget(["Ready"]))
+        widget = footer.add(LinesWidget(["Ready"]))
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -483,11 +671,12 @@ class FooterTests(TestCase):
             footer.render()
 
         self.assertEqual(footer.columns, 120)
+        self.assertEqual(widget.animation_steps, [0, 1])
 
     def test_columns_ignore_failed_footer_fitting(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(LinesWidget(["Ready"]))
+        widget = footer.add(LinesWidget(["Ready"]))
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -505,6 +694,11 @@ class FooterTests(TestCase):
 
         self.assertEqual(footer.columns, 80)
 
+        with patch.dict(os.environ, {"COLUMNS": "100", "LINES": "5"}):
+            footer.render()
+
+        self.assertEqual(widget.animation_steps, [0, 1, 2])
+
     def test_clear_does_not_change_columns(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
@@ -520,7 +714,7 @@ class FooterTests(TestCase):
     def test_render_is_disabled_when_stream_is_not_a_terminal(self) -> None:
         stream = StringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Ready", show_elapsed=False))
+        widget = footer.add(LinesWidget(["Ready"]))
 
         self.assertFalse(footer.supports_live_rendering)
 
@@ -529,6 +723,7 @@ class FooterTests(TestCase):
 
         self.assertEqual(stream.getvalue(), "")
         self.assertEqual(footer.columns, 0)
+        self.assertEqual(widget.animation_steps, [])
 
     def test_render_is_disabled_when_term_is_dumb(self) -> None:
         stream = TerminalStringIO()
@@ -681,6 +876,7 @@ class FooterTests(TestCase):
 
         self.assertEqual(stream.getvalue(), "")
         self.assertEqual(widget.columns, [])
+        self.assertEqual(widget.animation_steps, [])
         self.assertEqual(footer.columns, 0)
         self.assertTrue(footer.supports_live_rendering)
 
@@ -1430,7 +1626,7 @@ class FooterTests(TestCase):
                 status = footer.add(Status("Running", show_elapsed=False))
                 footer.render()
 
-        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠙ Running"])
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠋ Running"])
         self.assertTrue(stream.getvalue().endswith("\033[r\0338"))
 
     def test_exit_keeps_explicit_widget_state(self) -> None:
@@ -1682,6 +1878,7 @@ class FooterTests(TestCase):
                 "\0337\033[r\033[5;1H\r\033[2K\033[r\0338\n⠙ Running\n"
             )
         )
+        self.assertEqual(footer._animation_step, 1)
 
     def test_finish_writes_current_output_as_normal_output(self) -> None:
         stream = TerminalStringIO()

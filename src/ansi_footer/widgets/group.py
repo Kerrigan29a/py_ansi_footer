@@ -18,7 +18,13 @@ from ansi_footer.widgets.status import Status
 
 
 class Widget(Protocol):
-    def view(self, columns: int, style: Style) -> list[str]: ...
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]: ...
 
 
 class GroupEtaMode(Enum):
@@ -63,7 +69,13 @@ class _GroupBase:
             self._require_not_finishing()
             self._status.update(text)
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         with self._lock:
             self._require_not_finishing()
             widgets = list(self._widgets)
@@ -73,13 +85,18 @@ class _GroupBase:
             columns,
             status_suffix,
             style,
+            animation_step=animation_step,
         )
         tree_columns = cell_width(style.tree.branch.render())
         child_columns = max(0, columns - tree_columns)
 
         visible_children: list[list[str]] = []
         for widget in widgets:
-            child_lines = widget.view(child_columns, style)
+            child_lines = widget.view(
+                child_columns,
+                style,
+                animation_step=animation_step,
+            )
             if child_lines:
                 visible_children.append(child_lines)
 

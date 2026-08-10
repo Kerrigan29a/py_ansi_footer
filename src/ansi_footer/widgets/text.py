@@ -90,7 +90,13 @@ class Text:
         with self._lock:
             self._content = content_segment(text)
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         with self._lock:
             content = self._content
             elapsed = self._elapsed.text()

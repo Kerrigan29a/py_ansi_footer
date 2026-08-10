@@ -8,7 +8,13 @@ from ansi_footer.style import Style
 
 
 class Widget(Protocol):
-    def view(self, columns: int, style: Style) -> list[str]: ...
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]: ...
 
 
 WidgetT = TypeVar("WidgetT", bound=Widget)
@@ -37,9 +43,15 @@ class Slot:
         # A child finalizer may re-enter the Slot, so release it outside the lock.
         del displaced
 
-    def view(self, columns: int, style: Style) -> list[str]:
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]:
         with self._lock:
             widget = self._widget
         if widget is None:
             return []
-        return widget.view(columns, style)
+        return widget.view(columns, style, animation_step=animation_step)

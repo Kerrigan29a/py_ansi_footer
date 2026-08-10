@@ -44,7 +44,13 @@ class _DetachPhase(Enum):
 
 
 class Widget(Protocol):
-    def view(self, columns: int, style: Style) -> list[str]: ...
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: int | None = None,
+    ) -> list[str]: ...
 
 
 WidgetT = TypeVar("WidgetT", bound=Widget)
@@ -62,6 +68,7 @@ class Footer:
         self._clear_on_exit = clear_on_exit
         self._style = style
         self._widgets: list[Widget] = []
+        self._animation_step = 0
         self._height = 0
         self._footprint_terminal_height: int | None = None
         self._recovery_pending = False
@@ -131,6 +138,7 @@ class Footer:
 
         columns = terminal_size.columns
         lines = self._view(columns)
+        self._animation_step += 1
         if lines:
             lines = self._fit_footer(lines, terminal_height, columns)
         if not lines:
@@ -318,7 +326,13 @@ class Footer:
     def _view(self, columns: int) -> list[str]:
         lines: list[str] = []
         for widget in self._widgets:
-            lines.extend(widget.view(columns, self._style))
+            lines.extend(
+                widget.view(
+                    columns,
+                    self._style,
+                    animation_step=self._animation_step,
+                )
+            )
         return lines
 
     def _fit_footer(
