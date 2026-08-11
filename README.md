@@ -194,6 +194,16 @@ status.finish_as_interrupted()
 The first finish call closes the widget. Later updates or finish calls raise
 `RuntimeError` instead of being ignored.
 
+Pass `show_marker=False` to hide the complete marker region. The widget keeps
+its state and elapsed time, and no blank marker cell or separator is reserved.
+The same option applies to `Progress`, `Group`, `GroupAll`, and `GroupAny`.
+For a group, it affects only the group status line; every child keeps its own
+marker policy.
+
+```python
+status = footer.add(Status("Connecting", show_marker=False))
+```
+
 `Text` and `Status` are independent widget types. `Status` does not subclass
 `Text` because their update lifecycle differs.
 
@@ -216,6 +226,7 @@ Rules:
   `current` beyond `total`.
 - Out-of-range values raise `ValueError`; they are not clamped.
 - `finish_as_success()` marks success but does not change `current`.
+- `show_marker=True` by default.
 - `show_percent=False` by default.
 - `show_eta=True` by default.
 - `show_elapsed=True` by default.
@@ -285,7 +296,7 @@ composite widgets are unsupported.
 from ansi_footer import Footer, Group, Progress
 
 with Footer(clear_on_exit=False) as footer:
-    group = footer.add(Group("Running tasks"))
+    group = footer.add(Group("Running tasks", show_marker=False))
     task1 = group.add(Progress(label="task1", total=10))
     task2 = group.add(Progress(label="task2", total=20))
 
@@ -293,6 +304,9 @@ with Footer(clear_on_exit=False) as footer:
     task2.advance(2)
     footer.render()
 ```
+
+Only the group header hides its marker here. Both progress children retain the
+default `show_marker=True` policy.
 
 `Group` is visual structure, not task orchestration. The application remains
 responsible for starting, stopping, cancelling, and joining tasks.
@@ -521,7 +535,10 @@ independent counters.
 A direct widget `view()` that omits `animation_step` uses and advances that
 widget's standalone counter. Footer and standalone counters are independent, so
 switching between the two rendering modes may repeat a marker frame. Final
-output uses the Footer's current step without advancing it.
+output uses the Footer's current step without advancing it. A stateful widget
+with `show_marker=False` does not consume its standalone counter because it
+does not select a frame. Footer still advances and forwards its shared step to
+all widgets.
 
 The default progress style uses `━` for completed cells, `╸` for the head, and
 `─` for pending cells. `ProgressStyle.head` is always the last completed cell

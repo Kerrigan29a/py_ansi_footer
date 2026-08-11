@@ -15,8 +15,9 @@ class StatusState(Enum):
 
 
 class Stateful:
-    def __init__(self) -> None:
+    def __init__(self, *, show_marker: bool = True) -> None:
         self.state = StatusState.RUNNING
+        self._show_marker = show_marker
         self._standalone_animation_step = 0
 
     @property
@@ -28,7 +29,10 @@ class Stateful:
         style: Style,
         *,
         animation_step: int | None = None,
-    ) -> Segment:
+    ) -> Segment | None:
+        if not self._show_marker:
+            return None
+
         step = (
             self._standalone_animation_step
             if animation_step is None

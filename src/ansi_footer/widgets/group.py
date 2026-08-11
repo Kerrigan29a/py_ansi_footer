@@ -40,16 +40,22 @@ class _GroupBase:
 
     `text` has the same meaning as in `Text` and `Status`. `show_elapsed`
     controls the right-side elapsed time counter on the group status line.
-    Child widgets keep their own elapsed counters.
+    `show_marker` controls the group status marker. Child widgets keep their own
+    marker policy and elapsed counters.
     """
 
     def __init__(
         self,
         text: object = "",
         *,
+        show_marker: bool = True,
         show_elapsed: bool = True,
     ) -> None:
-        self._status = Status(text, show_elapsed=show_elapsed)
+        self._status = Status(
+            text,
+            show_marker=show_marker,
+            show_elapsed=show_elapsed,
+        )
         self._widgets: list[Widget] = []
         self._lock = RLock()
         self._finishing = False
@@ -182,11 +188,16 @@ class GroupAll(_GroupBase):
         text: object = "",
         *,
         eta_mode: GroupEtaMode,
+        show_marker: bool = True,
         show_elapsed: bool = True,
     ) -> None:
         if not isinstance(eta_mode, GroupEtaMode):
             raise TypeError("eta_mode must be a GroupEtaMode")
-        super().__init__(text, show_elapsed=show_elapsed)
+        super().__init__(
+            text,
+            show_marker=show_marker,
+            show_elapsed=show_elapsed,
+        )
         self._eta_mode = eta_mode
         self._final_eta_seconds: float | None = None
 
@@ -227,9 +238,14 @@ class GroupAny(_GroupBase):
         self,
         text: object = "",
         *,
+        show_marker: bool = True,
         show_elapsed: bool = True,
     ) -> None:
-        super().__init__(text, show_elapsed=show_elapsed)
+        super().__init__(
+            text,
+            show_marker=show_marker,
+            show_elapsed=show_elapsed,
+        )
         self._final_eta_seconds: float | None = None
 
     def finish(self) -> None:

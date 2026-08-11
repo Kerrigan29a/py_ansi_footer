@@ -1071,6 +1071,53 @@ class StatusTests(TestCase):
         self.assertIs(status.state, StatusState.RUNNING)
         self.assertEqual(status.view(80, DEFAULT_STYLE), [f"{RUNNING_MARKER} Starting"])
 
+    def test_status_can_hide_marker_in_every_state(self) -> None:
+        cases = (
+            (None, StatusState.RUNNING),
+            ("finish_as_success", StatusState.SUCCESS),
+            ("finish_as_failure", StatusState.FAILURE),
+            ("finish_as_interrupted", StatusState.INTERRUPTED),
+        )
+
+        for finish_name, expected_state in cases:
+            with self.subTest(state=expected_state):
+                status = Status(
+                    "Running",
+                    show_marker=False,
+                    show_elapsed=False,
+                )
+                if finish_name is not None:
+                    getattr(status, finish_name)()
+
+                self.assertIs(status.state, expected_state)
+                self.assertEqual(status.view(80, DEFAULT_STYLE), ["Running"])
+
+    def test_hidden_marker_does_not_advance_standalone_animation(self) -> None:
+        status = Status("Running", show_marker=False, show_elapsed=False)
+
+        status.view(80, DEFAULT_STYLE)
+        status.view(80, DEFAULT_STYLE)
+
+        self.assertEqual(status._state._standalone_animation_step, 0)
+
+    def test_hidden_empty_status_has_no_separator_before_elapsed(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
+            status = Status("", show_marker=False)
+
+            self.assertEqual(status.view(8, DEFAULT_STYLE), ["00:00:05"])
+
+    def test_hidden_status_preserves_formatted_content_when_truncated(self) -> None:
+        status = Status(
+            Segment("Ready", prefix="\033[1m", suffix="\033[0m"),
+            show_marker=False,
+            show_elapsed=False,
+        )
+
+        self.assertEqual(
+            status.view(3, DEFAULT_STYLE),
+            ["\033[1mRe\033[0m…"],
+        )
+
     def test_status_contains_open_content_format_before_elapsed_suffix(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             status = Status(Segment("Ready", prefix="\033[31m"))
@@ -1463,6 +1510,72 @@ class GroupTests(TestCase):
             ["⠼ Tasks", "╰ Task"],
         )
         self.assertEqual(child.animation_steps, [4])
+
+    def test_group_can_hide_marker_without_hiding_child_marker(self) -> None:
+        group = Group("Tasks", show_marker=False, show_elapsed=False)
+        group.add(Status("Task", show_elapsed=False))
+
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE, animation_step=4),
+            ["Tasks", "╰ ⠼ Task"],
+        )
+
+    def test_all_group_types_can_hide_marker_without_changing_state(self) -> None:
+        cases = (
+            (
+                Group("Tasks", show_marker=False, show_elapsed=False),
+                "finish_as_all_success",
+                "Tasks",
+            ),
+            (
+                GroupAll(
+                    "Tasks",
+                    eta_mode=GroupEtaMode.NONE,
+                    show_marker=False,
+                    show_elapsed=False,
+                ),
+                "finish",
+                "Tasks",
+            ),
+            (
+                GroupAny("Tasks", show_marker=False, show_elapsed=False),
+                "finish",
+                "Tasks (℮ 00:00:00)",
+            ),
+        )
+
+        for group, finish_name, expected in cases:
+            with self.subTest(group=type(group).__name__):
+                child = group.add(Status("Task", show_elapsed=False))
+                child.finish_as_success()
+                getattr(group, finish_name)()
+
+                self.assertIs(group.state, StatusState.SUCCESS)
+                self.assertEqual(
+                    group.view(visible_columns(expected), DEFAULT_STYLE)[0],
+                    expected,
+                )
+
+    def test_hidden_empty_group_has_no_separator_before_eta(self) -> None:
+        group = GroupAll(
+            eta_mode=GroupEtaMode.PARALLEL,
+            show_marker=False,
+            show_elapsed=False,
+        )
+        group.add(EtaSpyWidget(["Task"], 10))
+
+        self.assertEqual(group.view(12, DEFAULT_STYLE)[0], "(℮ 00:00:10)")
+
+    def test_hidden_nested_groups_forward_animation_through_slot(self) -> None:
+        outer = Group("Outer", show_marker=False, show_elapsed=False)
+        inner = outer.add(Group("Inner", show_marker=False, show_elapsed=False))
+        slot = inner.add(Slot())
+        slot.set(Status("Leaf", show_elapsed=False))
+
+        self.assertEqual(
+            outer.view(80, DEFAULT_STYLE, animation_step=5),
+            ["Outer", "╰ Inner", "  ╰ ⠴ Leaf"],
+        )
 
     def test_group_elapsed_is_shown_by_default(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -2567,6 +2680,102 @@ class ProgressTests(TestCase):
             )
         )
         self.assertTrue(progress.view(30, DEFAULT_STYLE)[0].startswith("⠋ Download"))
+
+    def test_progress_can_hide_marker_in_every_state(self) -> None:
+        cases = (
+            (None, StatusState.RUNNING),
+            ("finish_as_success", StatusState.SUCCESS),
+            ("finish_as_failure", StatusState.FAILURE),
+            ("finish_as_interrupted", StatusState.INTERRUPTED),
+        )
+
+        for finish_name, expected_state in cases:
+            with self.subTest(state=expected_state):
+                progress = Progress(
+                    label="Task",
+                    total=10,
+                    current=4,
+                    show_marker=False,
+                    show_eta=False,
+                    show_elapsed=False,
+                )
+                if finish_name is not None:
+                    getattr(progress, finish_name)()
+
+                expected = "Task [#>---]  4/10"
+                self.assertIs(progress.state, expected_state)
+                self.assertEqual(
+                    progress.view(visible_columns(expected), ASCII_STYLE),
+                    [expected],
+                )
+
+    def test_hidden_progress_marker_preserves_unlabelled_layout(self) -> None:
+        visible = Progress(
+            total=10,
+            current=4,
+            show_eta=False,
+            show_elapsed=False,
+        )
+        hidden = Progress(
+            total=10,
+            current=4,
+            show_marker=False,
+            show_eta=False,
+            show_elapsed=False,
+        )
+
+        self.assertEqual(
+            hidden.view(20, ASCII_STYLE),
+            visible.view(20, ASCII_STYLE),
+        )
+
+    def test_hidden_progress_marker_preserves_formatted_content_and_suffixes(
+        self,
+    ) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
+            progress = Progress(
+                label=Segment("Task", prefix="\033[31m"),
+                total=10,
+                current=4,
+                unit=Segment("steps", prefix="\033[34m"),
+                show_marker=False,
+                show_percent=True,
+            )
+            expected = (
+                "\033[31mTask\033[0m [#>---]  4/10 "
+                "\033[34msteps\033[0m  40% (℮ 00:00:08) 00:00:05"
+            )
+
+            self.assertEqual(
+                progress.view(visible_columns(expected), ASCII_STYLE),
+                [expected],
+            )
+
+    def test_hidden_progress_marker_is_not_reserved_when_layout_is_narrow(
+        self,
+    ) -> None:
+        style = Style(
+            progress=ASCII_PROGRESS,
+            status=StatusStyle(
+                running=(Segment("界"),),
+                success=Segment("好"),
+                failure=Segment("悪"),
+                interrupted=Segment("止"),
+            ),
+        )
+        progress = Progress(
+            label=Segment("Download", prefix="\033[31m"),
+            total=10,
+            current=4,
+            show_marker=False,
+            show_eta=False,
+            show_elapsed=False,
+        )
+
+        self.assertEqual(
+            progress.view(3, style),
+            ["\033[31mDo\033[0m…"],
+        )
 
     def test_total_must_be_positive_integer(self) -> None:
         invalid_totals: list[Any] = [True, 1.5, "10"]

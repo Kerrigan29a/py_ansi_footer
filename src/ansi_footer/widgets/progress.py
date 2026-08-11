@@ -131,6 +131,7 @@ class Progress:
     `label` and `unit` can be plain values or `Segment` instances. Use
     `Segment` to attach SGR formatting without embedding it in the text value.
 
+    `show_marker` controls the state marker shown before a non-empty label.
     `show_elapsed` controls the right-side elapsed time counter.
     `show_eta` controls the estimated remaining time while the widget is
     running.
@@ -143,6 +144,7 @@ class Progress:
         total: int,
         current: int = 0,
         unit: object = "",
+        show_marker: bool = True,
         show_percent: bool = False,
         show_eta: bool = True,
         show_elapsed: bool = True,
@@ -151,7 +153,7 @@ class Progress:
 
         self._label = content_segment(label)
         self._unit = content_segment(unit)
-        self._state = Stateful()
+        self._state = Stateful(show_marker=show_marker)
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
         self._lock = RLock()
         self._current = 0
@@ -239,12 +241,19 @@ class Progress:
         percent = current / total
         prefix: list[_ProgressRegion] = []
         if cell_width(label.render()) > 0:
-            prefix = [
-                _ProgressRegion(marker.render()),
-                _ProgressRegion(" "),
-                _ProgressRegion(label.render(), flexible=True),
-                _ProgressRegion(" "),
-            ]
+            if marker is not None:
+                prefix.extend(
+                    [
+                        _ProgressRegion(marker.render()),
+                        _ProgressRegion(" "),
+                    ]
+                )
+            prefix.extend(
+                [
+                    _ProgressRegion(label.render(), flexible=True),
+                    _ProgressRegion(" "),
+                ]
+            )
 
         value_width = len(str(total))
         current_text = f"{current:>{value_width}}"

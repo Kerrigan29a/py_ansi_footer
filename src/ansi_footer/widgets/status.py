@@ -16,6 +16,7 @@ class Status:
     `text` can be a plain value or a `Segment`. Use `Segment` to attach SGR
     formatting without embedding it in the text value.
 
+    `show_marker` controls the left-side state marker.
     `show_elapsed` controls the right-side elapsed time counter.
     """
 
@@ -23,12 +24,13 @@ class Status:
         self,
         text: object = "",
         *,
+        show_marker: bool = True,
         show_elapsed: bool = True,
     ) -> None:
         self._content = content_segment(text)
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
         self._lock = RLock()
-        self._state = Stateful()
+        self._state = Stateful(show_marker=show_marker)
 
     @property
     def state(self) -> StatusState:
@@ -86,20 +88,19 @@ class Status:
                 animation_step=animation_step,
             )
             elapsed = self._elapsed.text()
-        content = [marker]
+        content: list[Segment] = []
+        if marker is not None:
+            content.append(marker)
         if cell_width(content_segment.render()) > 0:
-            content.extend(
-                [
-                    Segment(" "),
-                    content_segment,
-                ]
-            )
+            if content:
+                content.append(Segment(" "))
+            content.append(content_segment)
         suffix_segments = list(suffix)
         if elapsed:
             if suffix_segments:
                 suffix_segments.append(Segment(" "))
             suffix_segments.append(Segment(elapsed))
-        if suffix_segments:
+        if content and suffix_segments:
             suffix_segments.insert(0, Segment(" "))
         return [
             fit_segments_with_suffix(
