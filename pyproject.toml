@@ -28,7 +28,7 @@ dev = [
     "build",
     "mypy",
     "ruff",
-    "twine",
+    "twine>=7",
     "ty",
 ]
 
