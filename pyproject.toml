@@ -32,6 +32,10 @@ dependencies = [
     "wcwidth>=0.8.2,<1",
 ]
 
+[project.urls]
+Repository = "https://github.com/Kerrigan29a/py_ansi_footer"
+Issues = "https://github.com/Kerrigan29a/py_ansi_footer/issues"
+
 [project.optional-dependencies]
 dev = [
     "build",
