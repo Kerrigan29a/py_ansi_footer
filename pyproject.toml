@@ -7,13 +7,16 @@ name = "ansi-footer"
 dynamic = ["version"]
 description = "ANSI terminal status bars and progress widgets for Python"
 readme = "README.md"
-authors = [{ name = "Javier Escalada Gómez", email = "kerrigan29a@gmail.com" }]
+authors = [{ name = "Javier Escalada Gómez" }]
+keywords = ["ansi", "terminal", "progress", "footer"]
 license = "BSD-3-Clause-Clear"
 license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Environment :: Console",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -21,6 +24,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Topic :: Terminals",
+    "Typing :: Typed",
 ]
 requires-python = ">=3.9"
 dependencies = [
@@ -36,29 +41,25 @@ dev = [
     "ty>=1",
 ]
 
-[project.urls]
-Homepage = "https://github.com/Kerrigan29a/py_ansi_footer"
-Repository = "https://github.com/Kerrigan29a/py_ansi_footer"
-Issues = "https://github.com/Kerrigan29a/py_ansi_footer/issues"
-
 [tool.hatch.version]
 path = "src/ansi_footer/__init__.py"
-
-[tool.hatch.build]
-exclude = [
-    "/.agents",
-    "/.codex",
-    "/.local",
-    "/AGENTS.md",
-]
 
 # Twine 6.2 on Python 3.9 can validate both artifacts with Core Metadata 2.4.
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"
+include = [
+    "/src/ansi_footer/**/*.py",
+    "/src/ansi_footer/py.typed",
+    "/examples/*.py",
+    "/pyproject.toml",
+    "/README.md",
+    "/LICENSE",
+]
 
 [tool.hatch.build.targets.wheel]
 core-metadata-version = "2.4"
-packages = ["src/ansi_footer"]
+sources = ["src"]
+include = ["/src/ansi_footer/**/*.py", "/src/ansi_footer/py.typed"]
 
 [tool.ruff]
 target-version = "py39"

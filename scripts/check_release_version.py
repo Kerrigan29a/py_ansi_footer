@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-TAG_PATTERN = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)$")
+TAG_PATTERN = re.compile(r"v(?P<version>\d+\.\d+\.\d+)", re.ASCII)
 VERSION_FILE = Path("src/ansi_footer/__init__.py")
 DISTRIBUTION_NAME = "ansi-footer"
 

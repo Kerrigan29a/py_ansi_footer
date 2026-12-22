@@ -10,13 +10,60 @@ on:
       release:
         type: boolean
         default: false
+      testpypi:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Set the TestPyPI version in this checkout
+        if: inputs.testpypi
+        run: |
+          python -m pip install "hatchling>=1.27"
+          version="$(python -m hatchling version).dev${GITHUB_RUN_NUMBER}"
+          # A development version sorts before its corresponding release.
+          HATCH_VERSION_VALIDATE_BUMP=false python -m hatchling version "$version"
+          test "$(python -m hatchling version)" = "$version"
+          echo "TestPyPI candidate: ansi-footer==$version" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install development tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Check release version
+        if: inputs.release
+        run: python scripts/check_release_version.py "$GITHUB_REF_NAME" --check-installed
+
+      - name: Check formatting, lint and target Python types
+        run: python scripts/verify.py lint
+
+      - name: Build and verify wheel and source distribution
+        run: python scripts/verify_distributions.py
+
+      - name: Share verified distributions with tests and release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-distributions
+          path: dist/*
+          if-no-files-found: error
+
   test:
-    # setup-python provides builds for the entire matrix on 24.04, including 3.9.
+    needs: package
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -33,14 +80,14 @@ jobs:
           - "3.15t"
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Disable GIL for free-threaded Python
         if: ${{ endsWith(matrix.python-version, 't') }}
@@ -52,24 +99,15 @@ jobs:
           python -VV
           python -c 'import sys, sysconfig; assert sysconfig.get_config_var("Py_GIL_DISABLED") == 1; assert sys._is_gil_enabled() is False'
 
-      - name: Install package and development tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
-
-      - name: Check release version
-        if: inputs.release
-        run: python scripts/check_release_version.py "$GITHUB_REF_NAME" --check-installed
-
-      - name: Verify source
-        run: python scripts/verify.py
-
-      - name: Verify distributions
-        run: python scripts/verify_distributions.py
-
-      - name: Upload release distributions
-        if: inputs.release && matrix.python-version == '3.15'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
-          path: dist/*
+          path: dist
+
+      - name: Install the candidate wheel and mypy
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl mypy
+
+      - name: Check interpreter types, run tests and examples
+        run: python scripts/verify.py test

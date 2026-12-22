@@ -3,6 +3,7 @@
 
 """Check formatting, types, unit tests and runnable examples in order."""
 
+import argparse
 import subprocess
 import sys
 import tempfile
@@ -17,19 +18,24 @@ EXAMPLES = (
 )
 
 
-def main() -> int:
+def main(stage: str = "all") -> int:
     python = sys.executable
-    checks = (
+    lint = (
         ("ruff", "format", "--check", *TARGETS),
         ("ruff", "check", *TARGETS),
         ("ty", "check"),
+    )
+    test = (
         ("mypy",),
         ("unittest", "discover", "-s", "tests"),
     )
-
+    checks = {"lint": lint, "test": test, "all": lint + test}[stage]
     for args in checks:
         if status := run_check(" ".join(args), [python, "-m", *args], ROOT):
             return status
+
+    if stage == "lint":
+        return 0
 
     with tempfile.TemporaryDirectory(prefix="ansi-footer-examples-") as tmp:
         cwd = Path(tmp)
@@ -51,4 +57,8 @@ def run_check(label: str, command: list[str], cwd: Path) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "stage", nargs="?", choices=("all", "lint", "test"), default="all"
+    )
+    raise SystemExit(main(parser.parse_args().stage))

@@ -9,6 +9,16 @@ from scripts import verify
 
 
 class SourceVerificationTests(TestCase):
+    @patch("scripts.verify.run_check", return_value=0)
+    def test_ci_stages_cover_the_local_checks_once(self, run: Mock) -> None:
+        self.assertEqual(verify.main(), 0)
+        local = [call.args[0] for call in run.call_args_list]
+        run.reset_mock()
+
+        self.assertEqual(verify.main("lint"), 0)
+        self.assertEqual(verify.main("test"), 0)
+        self.assertEqual([call.args[0] for call in run.call_args_list], local)
+
     @patch("scripts.verify.subprocess.run")
     def test_stops_after_first_failed_check(self, run: Mock) -> None:
         run.return_value = subprocess.CompletedProcess([], 23)

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,10 +18,12 @@ from importlib.resources import files
 from io import StringIO
 from typing import get_type_hints
 
-from ansi_footer import ASCIIStyle, Footer, Progress, Style
+from ansi_footer import ASCIIStyle, Footer, Progress, Style, __version__
 
+distribution = metadata("ansi-footer")
+assert distribution["Version"] == __version__
+assert "LICENSE" in distribution.get_all("License-File", [])
 assert get_type_hints(Footer.__init__)["style"] is Style
-assert "LICENSE" in metadata("ansi-footer").get_all("License-File", [])
 assert files("ansi_footer").joinpath("py.typed").is_file()
 with Footer(stream=StringIO()) as footer:
     progress = footer.add(Progress(total=2, show_elapsed=False, show_eta=False))
@@ -31,21 +34,30 @@ with Footer(stream=StringIO()) as footer:
 
 def main() -> int:
     try:
+        expected_version = version("ansi-footer")
         prepare_output_dir(DIST_DIR)
         run(
             "build distributions",
             [sys.executable, "-m", "build", "--outdir", str(DIST_DIR)],
         )
-        wheel, source = require_exact_artifacts(DIST_DIR)
+        wheel, source = require_exact_artifacts(DIST_DIR, expected_version)
         run(
             "twine check",
-            [sys.executable, "-m", "twine", "check", str(wheel), str(source)],
+            [
+                sys.executable,
+                "-m",
+                "twine",
+                "check",
+                "--strict",
+                str(wheel),
+                str(source),
+            ],
         )
         smoke_artifact(wheel, "wheel")
         smoke_artifact(source, "source distribution")
     except subprocess.CalledProcessError as error:
         return error.returncode
-    except (OSError, ValueError) as error:
+    except (OSError, PackageNotFoundError, ValueError) as error:
         print(f"verify-distributions: {error}", file=sys.stderr)
         return 2
 
@@ -64,32 +76,22 @@ def prepare_output_dir(path: Path) -> None:
     path.mkdir(parents=True)
 
 
-def require_exact_artifacts(output_dir: Path) -> tuple[Path, Path]:
-    """Return the sole wheel and sdist when no other output exists."""
-    entries = sorted(output_dir.iterdir())
-    wheel = one_artifact(entries, "ansi_footer-*.whl", "wheel")
-    source = one_artifact(
-        entries,
-        "ansi_footer-*.tar.gz",
-        "source distribution",
-    )
-    expected = sorted((wheel, source))
-    if entries != expected:
-        expected_names = ", ".join(path.name for path in expected)
-        found_names = ", ".join(path.name for path in entries) or "none"
+def require_exact_artifacts(
+    output_dir: Path, expected_version: str
+) -> tuple[Path, Path]:
+    """Require only the universal wheel and source archive for this version."""
+    wheel = output_dir / f"ansi_footer-{expected_version}-py3-none-any.whl"
+    source = output_dir / f"ansi_footer-{expected_version}.tar.gz"
+    entries = set(output_dir.iterdir())
+    if entries != {wheel, source} or any(
+        p.is_symlink() or not p.is_file() for p in entries
+    ):
+        found_names = ", ".join(sorted(path.name for path in entries)) or "none"
         raise ValueError(
             "distribution artifact inventory mismatch: "
-            f"expected {expected_names}; found {found_names}"
+            f"expected {wheel.name}, {source.name}; found {found_names}"
         )
     return wheel, source
-
-
-def one_artifact(entries: list[Path], pattern: str, label: str) -> Path:
-    """Select exactly one regular file matching an artifact pattern."""
-    matches = [path for path in entries if path.is_file() and path.match(pattern)]
-    if len(matches) != 1:
-        raise ValueError(f"expected one {label}, found {len(matches)}")
-    return matches[0]
 
 
 def smoke_artifact(artifact: Path, label: str) -> None:

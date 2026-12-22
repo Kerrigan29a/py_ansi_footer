@@ -11,6 +11,20 @@ from scripts import check_release_version as release
 
 
 class ReleaseVersionTests(TestCase):
+    def test_only_accepts_numeric_release_tags(self) -> None:
+        self.assertEqual(release.parse_release_tag("v0.12.3"), "0.12.3")
+        for tag in ("0.12.3", "v0.12", "v0.12.3rc1", "v0.12.3/extra", "v０.12.3"):
+            with self.subTest(tag=tag), self.assertRaises(release.ReleaseVersionError):
+                release.parse_release_tag(tag)
+
+    def test_rejects_stale_installed_version(self) -> None:
+        with (
+            patch.object(release, "read_source_version", return_value="1.2.3"),
+            patch("importlib.metadata.version", return_value="1.2.2"),
+            self.assertRaisesRegex(release.ReleaseVersionError, "has version 1.2.2"),
+        ):
+            release.check_release_version("v1.2.3", check_installed=True)
+
     @patch(
         "scripts.check_release_version.read_source_version",
         return_value="1.2.3",

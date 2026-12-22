@@ -12,63 +12,58 @@ from scripts.verify_distributions import (
 
 
 class DistributionInventoryTests(TestCase):
-    def test_accepts_exact_wheel_and_source_distribution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output_dir = Path(tmp)
-            wheel = touch(output_dir / "ansi_footer-1.2.3-py3-none-any.whl")
-            source = touch(output_dir / "ansi_footer-1.2.3.tar.gz")
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.wheel = self.directory / "ansi_footer-1.2.3-py3-none-any.whl"
+        self.source = self.directory / "ansi_footer-1.2.3.tar.gz"
+        self.wheel.touch()
+        self.source.touch()
 
-            self.assertEqual(
-                require_exact_artifacts(output_dir),
-                (wheel, source),
-            )
+    def test_accepts_exact_wheel_and_source_distribution(self) -> None:
+        self.assertEqual(
+            require_exact_artifacts(self.directory, "1.2.3"),
+            (self.wheel, self.source),
+        )
+
+    def assert_inventory_mismatch(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError, "distribution artifact inventory mismatch"
+        ):
+            require_exact_artifacts(self.directory, "1.2.3")
 
     def test_rejects_missing_artifact(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output_dir = Path(tmp)
-            touch(output_dir / "ansi_footer-1.2.3-py3-none-any.whl")
-
-            with self.assertRaisesRegex(
-                ValueError,
-                "expected one source distribution, found 0",
-            ):
-                require_exact_artifacts(output_dir)
+        self.source.unlink()
+        self.assert_inventory_mismatch()
 
     def test_rejects_duplicate_artifact(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output_dir = Path(tmp)
-            touch(output_dir / "ansi_footer-1.2.3-py3-none-any.whl")
-            touch(output_dir / "ansi_footer-1.2.4-py3-none-any.whl")
-            touch(output_dir / "ansi_footer-1.2.3.tar.gz")
-
-            with self.assertRaisesRegex(ValueError, "expected one wheel, found 2"):
-                require_exact_artifacts(output_dir)
+        (self.directory / "ansi_footer-1.2.4-py3-none-any.whl").touch()
+        self.assert_inventory_mismatch()
 
     def test_rejects_additional_artifact(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output_dir = Path(tmp)
-            touch(output_dir / "ansi_footer-1.2.3-py3-none-any.whl")
-            touch(output_dir / "ansi_footer-1.2.3.tar.gz")
-            touch(output_dir / "unchecked.txt")
+        (self.directory / "unchecked.txt").touch()
+        self.assert_inventory_mismatch()
 
-            with self.assertRaisesRegex(
-                ValueError,
-                "distribution artifact inventory mismatch",
-            ):
-                require_exact_artifacts(output_dir)
+    def test_rejects_mismatched_versions(self) -> None:
+        self.source.rename(self.directory / "ansi_footer-1.2.4.tar.gz")
+        self.assert_inventory_mismatch()
+
+    def test_rejects_wrong_release_version(self) -> None:
+        with self.assertRaisesRegex(ValueError, "expected ansi_footer-1.2.4"):
+            require_exact_artifacts(self.directory, "1.2.4")
+
+    def test_rejects_platform_specific_wheel(self) -> None:
+        self.wheel.rename(
+            self.directory / "ansi_footer-1.2.3-cp315-cp315-linux_x86_64.whl"
+        )
+        self.assert_inventory_mismatch()
+
+    def test_rejects_non_file_artifact(self) -> None:
+        self.source.unlink()
+        self.source.mkdir()
+        self.assert_inventory_mismatch()
 
     def test_rejects_nonempty_output_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            output_dir = Path(tmp)
-            touch(output_dir / "stale.whl")
-
-            with self.assertRaisesRegex(
-                ValueError,
-                "output directory is not empty",
-            ):
-                prepare_output_dir(output_dir)
-
-
-def touch(path: Path) -> Path:
-    path.touch()
-    return path
+        with self.assertRaisesRegex(ValueError, "output directory is not empty"):
+            prepare_output_dir(self.directory)
