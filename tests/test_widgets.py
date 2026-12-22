@@ -252,9 +252,6 @@ class EtaSpyWidget(SpyWidget):
     def set_state(self, state: StatusState) -> None:
         self._state = state
 
-    def set_eta_seconds(self, eta_seconds: float | None) -> None:
-        self._eta_seconds = eta_seconds
-
     def eta_seconds(self) -> float | None:
         self.eta_calls += 1
         return self._eta_seconds
@@ -316,6 +313,7 @@ class ExternalStatefulWidget(SpyWidget):
 
 
 class NonCallableEtaWidget(SpyWidget):
+    state = StatusState.RUNNING
     eta_seconds = 3.0
 
 
@@ -978,7 +976,7 @@ class StyleTests(TestCase):
             progress = Progress(total=10)
             progress.update(4)
 
-            expected = "━╸\033[38;5;239m───\033[0m  4/10 (℮ 00:00:08) 00:00:05"
+            expected = "━╸\033[38;5;239m───\033[0m  4/10 00:00:05 (℮ 00:00:08)"
             self.assertEqual(
                 progress.view(visible_columns(expected), DarkStyle()),
                 [expected],
@@ -1001,6 +999,21 @@ class StyleTests(TestCase):
             status.view(4, DarkStyle()),
             ["\033[38;5;32m⠋\033[0m R\033[38;5;239m…\033[0m"],
         )
+
+    def test_partial_format_keeps_other_preset_colors(self) -> None:
+        style = DarkStyle()
+        bold = ("\033[1m", "\033[0m")
+        status = style.status.with_format(success=bold)
+        self.assertEqual(status.success.render(), "\033[1m✓\033[0m")
+        self.assertEqual(status.running, style.status.running)
+        self.assertEqual(status.failure, style.status.failure)
+        self.assertEqual(status.with_format(success=("", "")).success, Segment("✓"))
+        self.assertEqual(
+            style.progress.with_format(head=bold).empty, style.progress.empty
+        )
+        self.assertEqual(style.tree.with_format(last=bold).branch, style.tree.branch)
+        eta = style.eta.with_format(symbol=bold)
+        self.assertEqual(eta.with_format(open=bold).symbol, eta.symbol)
 
     def test_progress_style_formats_bar_segments(self) -> None:
         bold = ("\033[1m", "\033[0m")
@@ -1468,6 +1481,117 @@ class SlotTests(TestCase):
 
 
 class GroupTests(TestCase):
+    def test_sibling_bars_share_columns_as_downloads_finish(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL)
+            first = group.add(Progress(label="Index", total=20, current=20))
+            second = group.add(Progress(label="Archive", total=70, current=35))
+            clock.return_value = 5
+            short = "├ ⠋ Index   [######] 20/20 00:00:05 (℮ 00:00:00)"
+            long = "╰ ⠋ Archive [##>---] 35/70 00:00:05 (℮ 00:00:05)"
+            columns = cell_width(short)
+            self.assertEqual(
+                group.view(columns, ASCII_STYLE, animation_step=0)[1:], [short, long]
+            )
+
+            first.finish_as_success()
+            done = "├ ✓ Index   [######] 20/20 00:00:05"
+            self.assertEqual(
+                group.view(columns, ASCII_STYLE, animation_step=0)[1:], [done, long]
+            )
+            second.update(70)
+            second.finish_as_success()
+            group.finish()
+            self.assertEqual(
+                group.view(columns, ASCII_STYLE)[1:],
+                [done, "╰ ✓ Archive [######] 70/70 00:00:05"],
+            )
+
+    def test_progress_columns_measure_styled_labels_and_current_slot_occupants(
+        self,
+    ) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(Progress(label="A", total=10, show_eta=False, show_elapsed=False))
+        slot = group.add(Slot())
+        slot.set(
+            Progress(
+                label=Segment("下载", prefix="\033[31m"),
+                total=10,
+                show_eta=False,
+                show_elapsed=False,
+            )
+        )
+        self.assertEqual(
+            group.view(22, ASCII_STYLE, animation_step=0)[1:],
+            ["├ ⠋ A    [-----]  0/10", "╰ ⠋ \033[31m下载\033[0m [-----]  0/10"],
+        )
+        slot.clear()
+        self.assertEqual(
+            group.view(22, ASCII_STYLE, animation_step=0)[1:],
+            ["╰ ⠋ A [--------]  0/10"],
+        )
+
+    def test_long_label_keeps_room_for_all_bars_on_a_narrow_terminal(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(Progress(label="A", current=2, total=10))
+        label = Segment("Supercalifragilisticexpialidocious", prefix="\033[31m")
+        group.add(Progress(label=label, current=4, total=10))
+
+        self.assertEqual(
+            group.view(26, ASCII_STYLE, animation_step=0)[1:],
+            [
+                "├ ⠋ A         [>---]  2/10",
+                "╰ ⠋ \033[31mSupercal\033[0m… [#>--]  4/10",
+            ],
+        )
+
+    def test_bars_align_with_different_totals_units_and_optional_fields(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = Group("Tasks", show_elapsed=False)
+            group.add(
+                Progress(
+                    label="Test",
+                    total=1000,
+                    current=300,
+                    unit="files",
+                    show_percent=True,
+                )
+            )
+            group.add(
+                Progress(total=75, current=50, show_elapsed=False, show_eta=False)
+            )
+            clock.return_value = 4
+            self.assertEqual(
+                group.view(64, ASCII_STYLE)[1:],
+                [
+                    "├ ⠋ Test [##>-------]  300/1000 files  30% 00:00:04 (℮ 00:00:10)",
+                    "╰        [######>---]   50/75",
+                ],
+            )
+
+    def test_custom_progress_view_is_called_once_with_the_shared_step(self) -> None:
+        calls: list[tuple[int, int | None]] = []
+
+        class CustomProgress(Progress):
+            def view(
+                self,
+                columns: int,
+                style: Style,
+                *,
+                animation_step: int | None = None,
+            ) -> list[str]:
+                calls.append((columns, animation_step))
+                return ["Custom"]
+
+        group = Group("Tasks", show_elapsed=False)
+        group.add(Progress(total=10, show_elapsed=False, show_eta=False))
+        group.add(CustomProgress(total=10, label="A very long custom label"))
+        self.assertEqual(
+            group.view(16, ASCII_STYLE, animation_step=3)[1:],
+            ["├ [------]  0/10", "╰ Custom"],
+        )
+        self.assertEqual(calls, [(14, 3)])
+
     def test_group_rejects_removed_width_parameter(self) -> None:
         group_type: Any = Group
 
@@ -1523,40 +1647,18 @@ class GroupTests(TestCase):
         )
 
     def test_all_group_types_can_hide_marker_without_changing_state(self) -> None:
-        cases = (
-            (
-                Group("Tasks", show_marker=False, show_elapsed=False),
-                "finish_as_all_success",
-                "Tasks",
-            ),
-            (
-                GroupAll(
-                    "Tasks",
-                    eta_mode=GroupEtaMode.NONE,
-                    show_marker=False,
-                    show_elapsed=False,
-                ),
-                "finish",
-                "Tasks",
-            ),
-            (
-                GroupAny("Tasks", show_marker=False, show_elapsed=False),
-                "finish",
-                "Tasks (℮ 00:00:00)",
-            ),
-        )
-
-        for group, finish_name, expected in cases:
-            with self.subTest(group=type(group).__name__):
+        for cls in (Group, GroupAll, GroupAny):
+            with self.subTest(group=cls.__name__):
+                group = cls("Tasks", show_marker=False, show_elapsed=False)
                 child = group.add(Status("Task", show_elapsed=False))
                 child.finish_as_success()
-                getattr(group, finish_name)()
+                if isinstance(group, Group):
+                    group.finish_as_success()
+                else:
+                    group.finish()
 
                 self.assertIs(group.state, StatusState.SUCCESS)
-                self.assertEqual(
-                    group.view(visible_columns(expected), DEFAULT_STYLE)[0],
-                    expected,
-                )
+                self.assertEqual(group.view(5, DEFAULT_STYLE)[0], "Tasks")
 
     def test_hidden_empty_group_has_no_separator_before_eta(self) -> None:
         group = GroupAll(
@@ -1747,7 +1849,7 @@ class GroupTests(TestCase):
 
         group.update("Done")
         child.finish_as_success()
-        group.finish_as_all_success()
+        group.finish_as_success()
 
         self.assertIs(group.state, StatusState.SUCCESS)
         self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{SUCCESS_MARKER} Done")
@@ -1780,182 +1882,146 @@ class GroupTests(TestCase):
         with self.assertRaises(RuntimeError):
             group.add(Text("Late", show_elapsed=False))
 
-    def test_group_update_after_finish_raises_runtime_error(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        child = group.add(Status("Task", show_elapsed=False))
+    def test_aggregate_group_closes_after_one_finish(self) -> None:
+        for cls in (GroupAll, GroupAny):
+            with self.subTest(group=cls.__name__):
+                group = cls("Tasks")
+                group.add(Status("Task")).finish_as_failure()
+                group.finish()
+                with self.assertRaises(RuntimeError):
+                    group.update("Done")
+                with self.assertRaises(RuntimeError):
+                    group.finish()
+                with self.assertRaises(RuntimeError):
+                    group.add(Text("Late"))
 
-        child.finish_as_failure()
-        group.finish_as_all_success()
-
-        with self.assertRaises(RuntimeError):
-            group.update("Done")
-
-    def test_group_finish_after_finish_raises_runtime_error(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        child = group.add(Status("Task", show_elapsed=False))
-
-        child.finish_as_failure()
-        group.finish_as_all_success()
-
-        with self.assertRaises(RuntimeError):
-            group.finish_as_all_success()
-
-    def test_group_add_after_finish_raises_runtime_error(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        child = group.add(Status("Task", show_elapsed=False))
-
-        child.finish_as_failure()
-        group.finish_as_all_success()
-
-        with self.assertRaises(RuntimeError):
-            group.add(Text("Task", show_elapsed=False))
+    def test_groups_expose_only_their_own_finish_methods(self) -> None:
+        manual = {"finish_as_success", "finish_as_failure", "finish_as_interrupted"}
+        for cls, expected in (
+            (Group, manual),
+            (GroupAll, {"finish"}),
+            (GroupAny, {"finish"}),
+        ):
+            with self.subTest(group=cls.__name__):
+                methods = {name for name in dir(cls) if name.startswith("finish")}
+                self.assertEqual(methods, expected)
 
     def test_group_exposes_state(self) -> None:
         group = Group("Tasks", show_elapsed=False)
 
         self.assertIs(group.state, StatusState.RUNNING)
 
-    def test_group_all_success_finishes_success_when_all_stateful_children_succeed(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(
-            Progress(show_elapsed=False, show_eta=False, label="Task 2", total=10)
+    def test_aggregate_results_and_markers(self) -> None:
+        success, failure, interrupted = (
+            StatusState.SUCCESS,
+            StatusState.FAILURE,
+            StatusState.INTERRUPTED,
         )
-
-        first.finish_as_success()
-        second.finish_as_success()
-        group.finish_as_all_success()
-
-        self.assertIs(group.state, StatusState.SUCCESS)
-        self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{SUCCESS_MARKER} Tasks")
-
-    def test_group_all_success_finishes_failure_when_any_stateful_child_fails(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(Status("Task 2", show_elapsed=False))
-
-        first.finish_as_success()
-        second.finish_as_failure()
-        group.finish_as_all_success()
-
-        self.assertIs(group.state, StatusState.FAILURE)
-        self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{FAILURE_MARKER} Tasks")
-
-    def test_group_all_success_finishes_interrupted_when_child_is_interrupted(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(Status("Task 2", show_elapsed=False))
-
-        first.finish_as_success()
-        second.finish_as_interrupted()
-        group.finish_as_all_success()
-
-        self.assertIs(group.state, StatusState.INTERRUPTED)
-        self.assertEqual(
-            group.view(80, DEFAULT_STYLE)[0], f"{INTERRUPTED_MARKER} Tasks"
-        )
-
-    def test_group_any_success_finishes_success_when_any_stateful_child_succeeds(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(Status("Task 2", show_elapsed=False))
-
-        first.finish_as_failure()
-        second.finish_as_success()
-        group.finish_as_any_success()
-
-        self.assertIs(group.state, StatusState.SUCCESS)
-        self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{SUCCESS_MARKER} Tasks")
-
-    def test_group_any_success_finishes_failure_when_no_stateful_child_succeeds(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(Status("Task 2", show_elapsed=False))
-
-        first.finish_as_failure()
-        second.finish_as_interrupted()
-        group.finish_as_any_success()
-
-        self.assertIs(group.state, StatusState.FAILURE)
-        self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{FAILURE_MARKER} Tasks")
-
-    def test_group_any_success_finishes_interrupted_when_only_interrupted_children(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        first = group.add(Status("Task 1", show_elapsed=False))
-        second = group.add(Status("Task 2", show_elapsed=False))
-
-        first.finish_as_interrupted()
-        second.finish_as_interrupted()
-        group.finish_as_any_success()
-
-        self.assertIs(group.state, StatusState.INTERRUPTED)
-        self.assertEqual(
-            group.view(80, DEFAULT_STYLE)[0], f"{INTERRUPTED_MARKER} Tasks"
-        )
+        markers = {
+            success: SUCCESS_MARKER,
+            failure: FAILURE_MARKER,
+            interrupted: INTERRUPTED_MARKER,
+        }
+        for first, second, all_result, any_result in (
+            (success, success, success, success),
+            (success, failure, failure, success),
+            (success, interrupted, interrupted, success),
+            (failure, interrupted, failure, failure),
+            (failure, failure, failure, failure),
+            (interrupted, interrupted, interrupted, interrupted),
+        ):
+            for cls, result in ((GroupAll, all_result), (GroupAny, any_result)):
+                with self.subTest(group=cls.__name__, first=first, second=second):
+                    group = cls("Tasks", show_elapsed=False)
+                    group.add(ExternalStatefulWidget(["One"], first))
+                    group.add(ExternalStatefulWidget(["Two"], second))
+                    group.finish()
+                    self.assertIs(group.state, result)
+                    self.assertEqual(
+                        group.view(80, DEFAULT_STYLE)[0], f"{markers[result]} Tasks"
+                    )
 
     def test_group_finish_from_children_ignores_stateless_widgets(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(Text("Info", show_elapsed=False))
         child = group.add(Status("Task", show_elapsed=False))
 
         child.finish_as_success()
-        group.finish_as_all_success()
+        group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
 
     def test_group_finish_from_children_ignores_incidental_state_attribute(
         self,
     ) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(IncidentalStateWidget(["Info"]))
         child = group.add(Status("Task", show_elapsed=False))
 
         child.finish_as_success()
-        group.finish_as_all_success()
+        group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
 
     def test_group_finish_from_children_uses_structural_status_state(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(ExternalStatefulWidget(["External"], StatusState.SUCCESS))
 
-        group.finish_as_all_success()
+        group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
 
     def test_zero_line_stateful_child_participates_in_group_policy(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(ExternalStatefulWidget([], StatusState.SUCCESS))
 
-        group.finish_as_all_success()
+        group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
         self.assertEqual(group.view(80, DEFAULT_STYLE), [f"{SUCCESS_MARKER} Tasks"])
 
-    def test_stateful_widget_inside_slot_does_not_participate_in_group_policy(
-        self,
-    ) -> None:
-        group = Group("Tasks", show_elapsed=False)
+    def test_slot_does_not_change_the_aggregate_outcome(self) -> None:
+        for cls, direct, wrapped in (
+            (GroupAll, StatusState.SUCCESS, StatusState.FAILURE),
+            (GroupAny, StatusState.FAILURE, StatusState.SUCCESS),
+        ):
+            with self.subTest(group=cls.__name__):
+                group = cls("Tasks")
+                group.add(ExternalStatefulWidget(["One"], direct))
+                slot = group.add(Slot())
+                slot.set(Slot()).set(ExternalStatefulWidget(["Two"], wrapped))
+                group.finish()
+                self.assertIs(group.state, wrapped)
+
+    def test_aggregate_uses_only_the_current_slot_occupant(self) -> None:
+        group = GroupAll("Tasks", eta_mode=GroupEtaMode.PARALLEL)
         slot = group.add(Slot())
-        child = slot.set(Status("Task", show_elapsed=False))
-        child.finish_as_success()
+        slot.set(Status("Previous")).finish_as_failure()
+        current = slot.set(EtaSpyWidget(["Current"], 7))
+        self.assertEqual(group.eta_seconds(), 7)
+        with self.assertRaisesRegex(RuntimeError, "running child"):
+            group.finish()
+        slot.clear()
+        self.assertIsNone(group.eta_seconds())
+        with self.assertRaisesRegex(RuntimeError, "no stateful"):
+            group.finish()
+        slot.set(current)
+        current.set_state(StatusState.SUCCESS)
+        group.finish()
+        self.assertIs(group.state, StatusState.SUCCESS)
 
-        with self.assertRaisesRegex(RuntimeError, "no stateful widgets"):
-            group.finish_as_all_success()
+    def test_group_uses_one_slot_snapshot_for_eta_and_rendering(self) -> None:
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
+        slot = group.add(Slot())
+        old = slot.set(ReentrantEtaWidget(["Old"], 4, state=StatusState.RUNNING))
+        old.set_on_eta(lambda: slot.set(EtaSpyWidget(["New"], 7)))
 
-        self.assertIs(group.state, StatusState.RUNNING)
+        first = group.view(30, DEFAULT_STYLE)
+        self.assertTrue(first[0].endswith("(℮ 00:00:04)"))
+        self.assertEqual(first[1:], ["╰ Old"])
+        second = group.view(30, DEFAULT_STYLE)
+        self.assertTrue(second[0].endswith("(℮ 00:00:07)"))
+        self.assertEqual(second[1:], ["╰ New"])
 
     def test_zero_line_stateful_child_participates_in_group_eta(self) -> None:
         group = GroupAll(
@@ -1970,68 +2036,41 @@ class GroupTests(TestCase):
         group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
-        self.assertEqual(group.eta_seconds(), 7)
-        lines = group.view(30, DEFAULT_STYLE)
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith(f"{SUCCESS_MARKER} Tasks"))
-        self.assertTrue(lines[0].endswith("(℮ 00:00:07)"))
-
-    def test_stateful_widget_inside_slot_is_ignored_by_fixed_group_policies(
-        self,
-    ) -> None:
-        groups = (
-            GroupAll(
-                "Tasks",
-                eta_mode=GroupEtaMode.PARALLEL,
-                show_elapsed=False,
-            ),
-            GroupAny("Tasks", show_elapsed=False),
-        )
-
-        for group in groups:
-            with self.subTest(group=type(group).__name__):
-                slot = group.add(Slot())
-                child = slot.set(
-                    EtaSpyWidget(
-                        ["Task"],
-                        7,
-                        state=StatusState.SUCCESS,
-                    )
-                )
-
-                self.assertIsNone(group.eta_seconds())
-                with self.assertRaisesRegex(RuntimeError, "no stateful widgets"):
-                    group.finish()
-                self.assertEqual(child.eta_calls, 0)
-                self.assertIs(group.state, StatusState.RUNNING)
+        self.assertIsNone(group.eta_seconds())
+        self.assertEqual(group.view(30, DEFAULT_STYLE), [f"{SUCCESS_MARKER} Tasks"])
 
     def test_group_finish_from_children_requires_a_stateful_child(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(Text("Info", show_elapsed=False))
 
         with self.assertRaises(RuntimeError):
-            group.finish_as_all_success()
+            group.finish()
 
     def test_group_finish_from_children_rejects_running_stateful_children(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
+        group = GroupAll("Tasks", show_elapsed=False)
         group.add(Status("Task", show_elapsed=False))
 
         with self.assertRaises(RuntimeError):
-            group.finish_as_all_success()
+            group.finish()
 
         self.assertIs(group.state, StatusState.RUNNING)
 
-    def test_group_all_requires_explicit_eta_mode(self) -> None:
-        group_all: Any = GroupAll
+    def test_group_eta_is_opt_in(self) -> None:
+        for cls in (GroupAll, GroupAny):
+            with self.subTest(group=cls.__name__):
+                group = cls("Tasks", show_elapsed=False)
+                child = group.add(EtaSpyWidget(["Known"], 4))
+                self.assertIsNone(group.eta_seconds())
+                self.assertEqual(group.view(30, DEFAULT_STYLE)[0], "⠋ Tasks")
+                child.set_state(StatusState.SUCCESS)
+                group.finish()
+                self.assertEqual(child.eta_calls, 0)
 
-        with self.assertRaises(TypeError):
-            group_all("Tasks")
-
-    def test_group_all_rejects_non_enum_eta_mode(self) -> None:
+    def test_groups_reject_non_enum_eta_mode(self) -> None:
         eta_mode: Any = "parallel"
-
-        with self.assertRaises(TypeError):
-            GroupAll("Tasks", eta_mode=eta_mode)
+        for cls in (GroupAll, GroupAny):
+            with self.subTest(group=cls.__name__), self.assertRaises(TypeError):
+                cls("Tasks", eta_mode=eta_mode)
 
     def test_group_all_parallel_eta_uses_slowest_child(self) -> None:
         group = GroupAll(
@@ -2134,14 +2173,17 @@ class GroupTests(TestCase):
                 self.reads += 1
                 return super().state
 
-        for group in (GroupAll(eta_mode=GroupEtaMode.PARALLEL), GroupAny()):
+        for group in (
+            GroupAll(eta_mode=GroupEtaMode.PARALLEL),
+            GroupAny(eta_mode=GroupEtaMode.PARALLEL),
+        ):
             with self.subTest(group=type(group).__name__):
                 child = group.add(CountingChild([], None))
                 self.assertIsNone(group.eta_seconds())
                 self.assertEqual(child.reads, 1)
                 self.assertEqual(child.eta_calls, 1)
 
-    def test_group_eta_renders_next_to_elapsed(self) -> None:
+    def test_group_eta_renders_after_elapsed(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             group = GroupAll("Tasks", eta_mode=GroupEtaMode.PARALLEL)
             group.add(EtaSpyWidget(["Known"], 10))
@@ -2149,238 +2191,88 @@ class GroupTests(TestCase):
             line = group.view(45, DEFAULT_STYLE)[0]
 
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:10) 00:00:05"))
+        self.assertTrue(line.endswith("00:00:05 (℮ 00:00:10)"))
         self.assertEqual(len(line), 45)
 
-    def test_group_eta_remains_visible_after_finish(self) -> None:
+    def test_group_finish_keeps_elapsed_time_and_removes_eta(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5, 5]):
             group = GroupAll("Tasks", eta_mode=GroupEtaMode.PARALLEL)
             child = group.add(EtaSpyWidget(["Known"], 10))
-
-            group.view(45, DEFAULT_STYLE)
+            running = group.view(45, DEFAULT_STYLE)[0]
+            self.assertTrue(running.endswith("00:00:05 (℮ 00:00:10)"))
             child.set_state(StatusState.SUCCESS)
-
             group.finish()
             line = group.view(45, DEFAULT_STYLE)[0]
 
-        self.assertTrue(line.startswith(f"{SUCCESS_MARKER} Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:10) 00:00:05"))
-        self.assertEqual(len(line), 45)
-
-    def test_group_finish_uses_terminal_eta_without_prior_observation(self) -> None:
-        group = GroupAll(
-            "Tasks",
-            eta_mode=GroupEtaMode.PARALLEL,
-            show_elapsed=False,
+        self.assertEqual(
+            line, running.replace("⠋", SUCCESS_MARKER).removesuffix(" (℮ 00:00:10)")
         )
-        group.add(
-            EtaSpyWidget(["Slow"], 10, state=StatusState.SUCCESS),
-        )
-        group.add(
-            EtaSpyWidget(["Fast"], 4, state=StatusState.SUCCESS),
-        )
-
-        group.finish()
-
-        self.assertEqual(group.eta_seconds(), 10)
-
-    def test_group_finish_uses_terminal_eta_after_prior_observations(self) -> None:
-        group = GroupAll(
-            "Tasks",
-            eta_mode=GroupEtaMode.PARALLEL,
-            show_elapsed=False,
-        )
-        child = group.add(EtaSpyWidget(["Task"], 10))
-
-        self.assertEqual(group.eta_seconds(), 10)
-        group.view(30, DEFAULT_STYLE)
-        child.set_eta_seconds(4)
-        child.set_state(StatusState.FAILURE)
-
-        group.finish()
-
-        self.assertEqual(group.eta_seconds(), 4)
-
-    def test_failed_group_finish_does_not_seed_terminal_eta(self) -> None:
-        group = GroupAll(
-            "Tasks",
-            eta_mode=GroupEtaMode.PARALLEL,
-            show_elapsed=False,
-        )
-        child = group.add(EtaSpyWidget(["Task"], 10))
-
-        with self.assertRaises(RuntimeError):
-            group.finish()
-
-        self.assertEqual(child.eta_calls, 0)
-        child.set_eta_seconds(4)
-        child.set_state(StatusState.FAILURE)
-        group.finish()
-
-        self.assertEqual(group.eta_seconds(), 4)
-
-    def test_group_terminal_eta_is_frozen_after_finish(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
-        child = group.add(
-            EtaSpyWidget(["Task"], 6, state=StatusState.INTERRUPTED),
-        )
-
-        group.finish()
-        child.set_eta_seconds(2)
-
-        self.assertEqual(group.eta_seconds(), 6)
-
-    def test_group_all_none_finish_does_not_query_eta_provider(self) -> None:
-        group = GroupAll(
-            "Tasks",
-            eta_mode=GroupEtaMode.NONE,
-            show_elapsed=False,
-        )
-        child = group.add(
-            EtaSpyWidget(["Task"], -1, state=StatusState.SUCCESS),
-        )
-
-        group.finish()
-
-        self.assertEqual(child.eta_calls, 0)
         self.assertIsNone(group.eta_seconds())
-
-    def test_group_any_finish_uses_fastest_terminal_eta(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
-        group.add(
-            EtaSpyWidget(["Success"], 9, state=StatusState.SUCCESS),
-        )
-        group.add(
-            EtaSpyWidget(["Failure"], 4, state=StatusState.FAILURE),
-        )
-
-        group.finish()
-
-        self.assertIs(group.state, StatusState.SUCCESS)
-        self.assertEqual(group.eta_seconds(), 4)
-
-    def test_group_finish_uses_nested_group_terminal_eta(self) -> None:
-        inner = GroupAll(
-            "Inner",
-            eta_mode=GroupEtaMode.PARALLEL,
-            show_elapsed=False,
-        )
-        inner.add(
-            EtaSpyWidget(["Task"], 6, state=StatusState.FAILURE),
-        )
-        inner.finish()
-
-        outer = GroupAll(
-            "Outer",
-            eta_mode=GroupEtaMode.PARALLEL,
-            show_elapsed=False,
-        )
-        outer.add(inner)
-        outer.finish()
-
-        self.assertEqual(outer.eta_seconds(), 6)
-
-    def test_groups_render_unknown_terminal_eta_as_zero(self) -> None:
-        groups: tuple[GroupAll | GroupAny, ...] = (
-            GroupAll(
-                "Tasks",
-                eta_mode=GroupEtaMode.PARALLEL,
-                show_elapsed=False,
-            ),
-            GroupAny("Tasks", show_elapsed=False),
-        )
-
-        for group in groups:
-            with self.subTest(group=type(group).__name__):
-                group.add(
-                    EtaSpyWidget(
-                        ["Task"],
-                        None,
-                        state=StatusState.SUCCESS,
-                    )
-                )
-
-                group.finish()
-
-                self.assertIsNone(group.eta_seconds())
-                line = group.view(30, DEFAULT_STYLE)[0]
-                self.assertTrue(line.startswith(f"{SUCCESS_MARKER} Tasks"))
-                self.assertTrue(line.endswith("(℮ 00:00:00)"))
-                self.assertEqual(len(line), 30)
-
-    def test_unknown_terminal_eta_snapshot_is_frozen(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
-        child = group.add(
-            EtaSpyWidget(
-                ["Task"],
-                None,
-                state=StatusState.SUCCESS,
-            )
-        )
-
-        group.finish()
-        child.set_eta_seconds(5)
-
-        self.assertIsNone(group.eta_seconds())
-        self.assertTrue(group.view(30, DEFAULT_STYLE)[0].endswith("(℮ 00:00:00)"))
         self.assertEqual(child.eta_calls, 1)
 
-    def test_group_any_ignores_unknown_nested_terminal_eta(self) -> None:
-        inner = GroupAny("Inner", show_elapsed=False)
-        inner.add(
-            EtaSpyWidget(
-                ["Unknown"],
-                None,
-                state=StatusState.SUCCESS,
-            )
-        )
-        inner.finish()
-
-        outer = GroupAny("Outer", show_elapsed=False)
-        outer.add(inner)
-        outer.add(
-            EtaSpyWidget(
-                ["Known"],
-                7.5,
-                state=StatusState.SUCCESS,
-            )
-        )
-
-        outer.finish()
-
-        self.assertEqual(outer.eta_seconds(), 7.5)
-
-    def test_groups_preserve_known_terminal_zero(self) -> None:
-        groups: tuple[GroupAll | GroupAny, ...] = (
-            GroupAll(
-                "Tasks",
-                eta_mode=GroupEtaMode.PARALLEL,
-                show_elapsed=False,
-            ),
-            GroupAny("Tasks", show_elapsed=False),
-        )
-
-        for group in groups:
-            with self.subTest(group=type(group).__name__):
-                group.add(
-                    EtaSpyWidget(
-                        ["Zero"],
-                        0,
-                        state=StatusState.SUCCESS,
-                    )
-                )
-                if isinstance(group, GroupAny):
-                    group.add(
-                        EtaSpyWidget(
-                            ["Positive"],
-                            5,
-                            state=StatusState.SUCCESS,
+    def test_group_finish_never_calls_terminal_eta_providers(self) -> None:
+        for cls in (GroupAll, GroupAny):
+            for state in (
+                StatusState.SUCCESS,
+                StatusState.FAILURE,
+                StatusState.INTERRUPTED,
+            ):
+                for value in (None, 0, 5, -1):
+                    with self.subTest(group=cls.__name__, state=state, eta=value):
+                        group = cls(
+                            "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
                         )
-                    )
+                        child = group.add(EtaSpyWidget(["Task"], value, state=state))
+                        group.finish()
+                        self.assertIs(group.state, state)
+                        self.assertIsNone(group.eta_seconds())
+                        self.assertNotIn("℮", group.view(30, DEFAULT_STYLE)[0])
+                        self.assertEqual(child.eta_calls, 0)
 
-                group.finish()
+    def test_group_with_invalid_live_eta_can_still_finish(self) -> None:
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL)
+        child = group.add(EtaSpyWidget(["Task"], -1))
+        with self.assertRaises(ValueError):
+            group.eta_seconds()
+        with self.assertRaisesRegex(RuntimeError, "running child"):
+            group.finish()
+        child.set_state(StatusState.FAILURE)
+        group.finish()
+        self.assertIs(group.state, StatusState.FAILURE)
+        self.assertIsNone(group.eta_seconds())
+        self.assertEqual(child.eta_calls, 1)
 
-                self.assertEqual(group.eta_seconds(), 0)
+    def test_nested_groups_stop_estimating_finished_work(self) -> None:
+        outer = GroupAll("Outer", eta_mode=GroupEtaMode.PARALLEL)
+        inner = outer.add(GroupAny("Inner", eta_mode=GroupEtaMode.PARALLEL))
+        fast = inner.add(EtaSpyWidget(["Fast"], 6))
+        slow = inner.add(EtaSpyWidget(["Slow"], 10))
+        other = outer.add(EtaSpyWidget(["Other"], 3))
+
+        self.assertEqual(outer.eta_seconds(), 6)
+        fast.set_state(StatusState.SUCCESS)
+        slow.set_state(StatusState.INTERRUPTED)
+        inner.finish()
+        self.assertEqual(outer.eta_seconds(), 3)
+        other.set_state(StatusState.SUCCESS)
+        outer.finish()
+        self.assertIsNone(outer.eta_seconds())
+        self.assertIs(outer.state, StatusState.SUCCESS)
+        self.assertEqual((fast.eta_calls, slow.eta_calls, other.eta_calls), (1, 1, 2))
+
+    def test_failure_does_not_bring_back_a_previous_estimate(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll(
+                "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
+            )
+            task = group.add(Progress(label="Files", total=10, current=4))
+            clock.return_value = 8
+            self.assertEqual(group.eta_seconds(), 12)
+            task.finish_as_failure()
+            self.assertEqual(group.eta_seconds(), 0)
+            group.finish()
+            self.assertIsNone(group.eta_seconds())
+            self.assertNotIn("℮", "".join(group.view(60, DEFAULT_STYLE)))
 
     def test_group_eta_is_zero_when_no_stateful_children_are_running(self) -> None:
         group = GroupAll(
@@ -2408,17 +2300,8 @@ class GroupTests(TestCase):
         self.assertIs(group.state, StatusState.FAILURE)
         self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{FAILURE_MARKER} Tasks")
 
-    def test_group_all_exposes_only_finish_policy(self) -> None:
-        group = GroupAll("Tasks", eta_mode=GroupEtaMode.PARALLEL)
-
-        self.assertFalse(hasattr(group, "finish_as_all_success"))
-        self.assertFalse(hasattr(group, "finish_as_any_success"))
-        self.assertFalse(hasattr(group, "finish_as_success"))
-        self.assertFalse(hasattr(group, "finish_as_failure"))
-        self.assertFalse(hasattr(group, "finish_as_interrupted"))
-
     def test_group_any_eta_uses_fastest_known_child(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
         group.add(EtaSpyWidget(["Slow"], 10))
         group.add(EtaSpyWidget(["Fast"], 4))
         group.add(EtaSpyWidget(["Unknown"], None))
@@ -2430,7 +2313,7 @@ class GroupTests(TestCase):
         self.assertEqual(len(line), 30)
 
     def test_group_any_eta_ignores_finished_children(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
         group.add(EtaSpyWidget(["Failed"], 1, state=StatusState.FAILURE))
         group.add(EtaSpyWidget(["Running"], 100))
 
@@ -2441,7 +2324,7 @@ class GroupTests(TestCase):
         self.assertEqual(len(line), 30)
 
     def test_group_any_eta_is_unknown_without_known_eta_children(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
         group.add(EtaSpyWidget(["Unknown"], None))
         group.add(Text("Info", show_elapsed=False))
 
@@ -2452,13 +2335,13 @@ class GroupTests(TestCase):
         self.assertEqual(len(line), 30)
 
     def test_group_eta_ignores_non_callable_eta_seconds_attribute(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
         group.add(NonCallableEtaWidget(["Info"]))
 
         self.assertIsNone(group.eta_seconds())
 
     def test_group_eta_rejects_invalid_eta_seconds_return_value(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
+        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
         group.add(InvalidEtaWidget(["Info"]))
 
         with self.assertRaises(TypeError):
@@ -2467,26 +2350,13 @@ class GroupTests(TestCase):
     def test_group_eta_rejects_invalid_numeric_values(self) -> None:
         for eta_seconds in (-1.0, float("nan"), float("inf"), float("-inf")):
             with self.subTest(eta_seconds=eta_seconds):
-                group = GroupAny("Tasks", show_elapsed=False)
+                group = GroupAny(
+                    "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
+                )
                 group.add(EtaSpyWidget(["Task"], eta_seconds))
 
                 with self.assertRaises(ValueError):
                     group.eta_seconds()
-
-    def test_invalid_terminal_eta_does_not_finish_group(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
-        child = group.add(
-            EtaSpyWidget(["Task"], -1, state=StatusState.FAILURE),
-        )
-
-        with self.assertRaises(ValueError):
-            group.finish()
-
-        self.assertIs(group.state, StatusState.RUNNING)
-        child.set_eta_seconds(5)
-        group.finish()
-
-        self.assertEqual(group.eta_seconds(), 5)
 
     def test_group_finish_rejects_reentrant_group_operations(self) -> None:
         operations: tuple[
@@ -2507,13 +2377,13 @@ class GroupTests(TestCase):
             with self.subTest(operation=name):
                 group = GroupAny("Tasks", show_elapsed=False)
                 child = group.add(
-                    ReentrantEtaWidget(
+                    ReentrantStateWidget(
                         ["Task"],
                         5,
                         state=StatusState.SUCCESS,
                     )
                 )
-                child.set_on_eta(
+                child.set_on_state(
                     lambda group=group, operation=operation: operation(group)
                 )
 
@@ -2531,63 +2401,25 @@ class GroupTests(TestCase):
                 group.finish()
 
                 self.assertIs(group.state, StatusState.SUCCESS)
-                self.assertEqual(group.eta_seconds(), 5)
+                self.assertIsNone(group.eta_seconds())
 
-    def test_all_group_finish_entry_points_reject_nested_finish(self) -> None:
-        cases: tuple[
-            tuple[str, Callable[[], object], str],
-            ...,
-        ] = (
-            (
-                "group_all_policy",
-                lambda: Group("Tasks", show_elapsed=False),
-                "finish_as_all_success",
-            ),
-            (
-                "group_any_policy",
-                lambda: Group("Tasks", show_elapsed=False),
-                "finish_as_any_success",
-            ),
-            (
-                "group_all",
-                lambda: GroupAll(
-                    "Tasks",
-                    eta_mode=GroupEtaMode.PARALLEL,
-                    show_elapsed=False,
-                ),
-                "finish",
-            ),
-            (
-                "group_any",
-                lambda: GroupAny("Tasks", show_elapsed=False),
-                "finish",
-            ),
-        )
-
-        for name, make_group, finish_name in cases:
-            with self.subTest(entry_point=name):
-                group: Any = make_group()
-                finish = getattr(group, finish_name)
+    def test_nested_finish_rejected_before_observing_more_children(self) -> None:
+        for cls in (GroupAll, GroupAny):
+            with self.subTest(group=cls.__name__):
+                group = cls("Tasks")
                 child = group.add(
-                    ReentrantStateWidget(
-                        ["Task"],
-                        5,
-                        state=StatusState.SUCCESS,
-                    )
+                    ReentrantStateWidget(["Task"], 5, state=StatusState.SUCCESS)
                 )
-                child.set_on_state(finish)
-
+                child.set_on_state(group.finish)
                 with self.assertRaisesRegex(
-                    RuntimeError,
-                    "group finish is in progress",
+                    RuntimeError, "group finish is in progress"
                 ):
-                    finish()
-
+                    group.finish()
                 self.assertIs(group.state, StatusState.RUNNING)
-                finish()
+                group.finish()
                 self.assertIs(group.state, StatusState.SUCCESS)
 
-    def test_group_finish_guard_precedes_structural_state_observation(self) -> None:
+    def test_group_state_remains_readable_during_finish(self) -> None:
         group = GroupAny("Tasks", show_elapsed=False)
         child = group.add(
             ReentrantStateWidget(
@@ -2596,35 +2428,8 @@ class GroupTests(TestCase):
                 state=StatusState.SUCCESS,
             )
         )
-        child.set_on_state(
-            lambda: group.add(Status("Late", show_elapsed=False)),
-        )
-
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "group finish is in progress",
-        ):
-            group.finish()
-
-        self.assertIs(group.state, StatusState.RUNNING)
-        self.assertEqual(group.view(80, DEFAULT_STYLE)[1:], ["╰ Task"])
-
-        group.finish()
-
-        self.assertIs(group.state, StatusState.SUCCESS)
-        self.assertEqual(group.eta_seconds(), 5)
-
-    def test_group_state_remains_readable_during_finish(self) -> None:
-        group = GroupAny("Tasks", show_elapsed=False)
-        child = group.add(
-            ReentrantEtaWidget(
-                ["Task"],
-                5,
-                state=StatusState.SUCCESS,
-            )
-        )
         observed_states: list[StatusState] = []
-        child.set_on_eta(lambda: observed_states.append(group.state))
+        child.set_on_state(lambda: observed_states.append(group.state))
 
         group.finish()
 
@@ -2641,9 +2446,7 @@ class GroupTests(TestCase):
         group.finish()
 
         self.assertIs(group.state, StatusState.SUCCESS)
-        line = group.view(80, DEFAULT_STYLE)[0]
-        self.assertTrue(line.startswith(f"{SUCCESS_MARKER} Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:00)"))
+        self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{SUCCESS_MARKER} Tasks")
 
     def test_group_any_finish_rejects_running_children_even_after_success(
         self,
@@ -2658,15 +2461,6 @@ class GroupTests(TestCase):
             group.finish()
 
         self.assertIs(group.state, StatusState.RUNNING)
-
-    def test_group_any_exposes_only_finish_policy(self) -> None:
-        group = GroupAny("Tasks")
-
-        self.assertFalse(hasattr(group, "finish_as_all_success"))
-        self.assertFalse(hasattr(group, "finish_as_any_success"))
-        self.assertFalse(hasattr(group, "finish_as_success"))
-        self.assertFalse(hasattr(group, "finish_as_failure"))
-        self.assertFalse(hasattr(group, "finish_as_interrupted"))
 
 
 class ProgressTests(TestCase):
@@ -2761,7 +2555,7 @@ class ProgressTests(TestCase):
             )
             expected = (
                 "\033[31mTask\033[0m [#>---]  4/10 "
-                "\033[34msteps\033[0m  40% (℮ 00:00:08) 00:00:05"
+                "\033[34msteps\033[0m  40% 00:00:05 (℮ 00:00:08)"
             )
 
             self.assertEqual(
@@ -3369,24 +3163,62 @@ class ProgressTests(TestCase):
                 [expected],
             )
 
-    def test_progress_eta_remains_visible_after_finish(self) -> None:
-        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
-            progress = Progress(label="Task", total=10)
-            progress.update(4)
-            progress.finish_as_failure()
+    def test_finished_progress_keeps_count_and_elapsed_without_eta(self) -> None:
+        for method, marker in (
+            ("finish_as_success", SUCCESS_MARKER),
+            ("finish_as_failure", FAILURE_MARKER),
+            ("finish_as_interrupted", INTERRUPTED_MARKER),
+        ):
+            with (
+                self.subTest(method=method),
+                patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5, 5]),
+            ):
+                progress = Progress(label="Task", total=10, current=4)
+                running = "⠋ Task [#>---]  4/10 00:00:05 (℮ 00:00:08)"
+                columns = cell_width(running)
+                self.assertEqual(progress.view(columns, ASCII_STYLE), [running])
+                getattr(progress, method)()
 
-            expected = f"{FAILURE_MARKER} Task [#>---]  4/10 (℮ 00:00:08) 00:00:05"
-            self.assertEqual(
-                progress.view(visible_columns(expected), ASCII_STYLE),
-                [expected],
+                expected = f"{marker} Task [#>---]  4/10 00:00:05"
+                self.assertEqual(progress.view(columns, ASCII_STYLE), [expected])
+                self.assertEqual(progress.current, 4)
+                self.assertIsNone(progress.eta_seconds())
+
+    def test_progress_omits_the_whole_eta_if_it_does_not_fit(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5, 5]):
+            progress = Progress(total=10, current=4)
+            expected = "[#>---]  4/10 00:00:05"
+            self.assertEqual(progress.view(len(expected), ASCII_STYLE), [expected])
+            progress.finish_as_failure()
+            self.assertEqual(progress.view(len(expected), ASCII_STYLE), [expected])
+
+    def test_finished_bar_still_measures_a_styled_multiday_eta_after_resize(
+        self,
+    ) -> None:
+        style = ASCIIStyle(
+            eta=EtaStyle(
+                open=Segment("<"),
+                symbol=Segment("剩余", prefix="\033[34m"),
+                close=Segment(">"),
             )
+        )
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            progress = Progress(total=4, current=1, show_elapsed=False)
+            clock.return_value = 90_000
+            self.assertEqual(
+                progress.view(36, style),
+                ["####......... 1/4 <\033[34m剩余\033[0m 3d 03:00:00>"],
+            )
+            progress.finish_as_interrupted()
+            self.assertEqual(progress.view(36, style), ["####......... 1/4"])
+            self.assertEqual(progress.view(42, style), ["#####.............. 1/4"])
 
     def test_progress_eta_is_shown_by_default(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             progress = Progress(total=10)
             progress.update(4)
 
-            expected = "[#>---]  4/10 (℮ 00:00:08) 00:00:05"
+            expected = "[#>---]  4/10 00:00:05 (℮ 00:00:08)"
             self.assertEqual(
                 progress.view(visible_columns(expected), ASCII_STYLE),
                 [expected],
@@ -3405,7 +3237,7 @@ class ProgressTests(TestCase):
             progress = Progress(total=10)
             progress.update(4)
 
-            expected = "[#>---]  4/10 (e 00:00:08) 00:00:05"
+            expected = "[#>---]  4/10 00:00:05 (e 00:00:08)"
             self.assertEqual(
                 progress.view(visible_columns(expected), style),
                 [expected],
@@ -3418,15 +3250,19 @@ class ProgressTests(TestCase):
 
             self.assertEqual(progress.eta_seconds(), 7.5)
 
-    def test_early_success_preserves_progress_eta(self) -> None:
-        with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
-            progress = Progress(total=10, current=4)
+    def test_completed_progress_has_zero_remaining_until_finished(self) -> None:
+        progress = Progress(total=10, current=10)
+        self.assertEqual(progress.eta_seconds(), 0)
+        progress.finish_as_success()
+        self.assertIsNone(progress.eta_seconds())
 
-            progress.finish_as_success()
-
-            self.assertIs(progress.state, StatusState.SUCCESS)
-            self.assertEqual(progress.current, 4)
-            self.assertEqual(progress.eta_seconds(), 7.5)
+    def test_progress_can_contribute_to_group_eta_with_its_own_eta_hidden(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll(eta_mode=GroupEtaMode.PARALLEL)
+            progress = group.add(Progress(total=10, current=4, show_eta=False))
+            clock.return_value = 5
+            self.assertEqual(group.eta_seconds(), 7.5)
+            self.assertNotIn("℮", progress.view(50, DEFAULT_STYLE)[0])
 
     def test_progress_eta_can_be_hidden(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -3442,7 +3278,7 @@ class ProgressTests(TestCase):
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             progress = Progress(total=10)
 
-            expected = "[-----]  0/10 (℮ --:--:--) 00:00:05"
+            expected = "[-----]  0/10 00:00:05 (℮ --:--:--)"
             self.assertEqual(
                 progress.view(visible_columns(expected), ASCII_STYLE),
                 [expected],

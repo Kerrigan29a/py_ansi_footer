@@ -14,10 +14,12 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from ansi_footer import (
+    ASCIIStyle,
     DEFAULT_STYLE,
     Footer,
     Group,
     PresentationError,
+    Progress,
     Segment,
     Slot,
     StatusStyle,
@@ -422,6 +424,31 @@ class FooterTests(TestCase):
             "\033[4;1H\r\033[2K⠋ Status"
             "\033[5;1H\r\033[2K⠋ Progress"
             "\033[3;1H",
+        )
+
+    def test_live_and_final_progress_rows_share_the_same_bar_columns(self) -> None:
+        stream = TerminalStringIO()
+        footer = Footer(stream=stream, style=ASCIIStyle(), clear_on_exit=False)
+        first = footer.add(Progress(label="A", current=5, total=5, show_elapsed=False))
+        footer.add(Text("Details", show_elapsed=False))
+        second = footer.add(Slot()).set(
+            Progress(label="Long", current=100, total=100, show_elapsed=False)
+        )
+        with patch.dict(os.environ, {"COLUMNS": "36", "LINES": "8"}):
+            footer.render()
+            self.assertIn("| A    ######   5/5   (ETA 00:00:00)", stream.getvalue())
+            self.assertIn("| Long ###### 100/100 (ETA 00:00:00)", stream.getvalue())
+            first.finish_as_success()
+            second.finish_as_success()
+            footer.finish()
+
+        self.assertEqual(
+            stream.getvalue().splitlines()[-3:],
+            [
+                "+ A    ######   5/5",
+                "Details",
+                "+ Long ###### 100/100",
+            ],
         )
 
     def test_render_uses_one_step_for_existing_and_late_slot_widgets(self) -> None:
@@ -1891,6 +1918,30 @@ class FooterTests(TestCase):
             footer.finish()
 
         self.assertEqual(stream.getvalue(), "\nRunning\n")
+
+    def test_exit_restores_terminal_even_when_final_view_fails(self) -> None:
+        stream = TerminalStringIO()
+        widget = LinesWidget(["Running"])
+        footer = Footer(stream=stream, clear_on_exit=False)
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+            self.assertRaisesRegex(RuntimeError, "view failed"),
+            patch.object(
+                widget, "view", side_effect=[["Running"], RuntimeError("view failed")]
+            ),
+            footer,
+        ):
+            footer.add(widget)
+            footer.set_title("Running")
+            footer.render()
+
+        output = stream.getvalue()
+        self.assertIn(reset_scroll_region(), output)
+        self.assertIn(restore_cursor(), output)
+        self.assertTrue(output.endswith("\033[23;2t"))
+
+        footer.finish()
+        self.assertEqual(stream.getvalue(), output + "\nRunning\n")
 
     def test_finish_completes_short_final_output_write(self) -> None:
         stream = FaultyTerminalStringIO(short_write_at=1)

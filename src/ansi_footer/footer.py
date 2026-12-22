@@ -24,6 +24,7 @@ from ansi_footer.ansi import (
 )
 from ansi_footer.segment import fit_text
 from ansi_footer.style import DEFAULT_STYLE, Style
+from ansi_footer.widgets._layout import snapshot_children, view_children
 
 _FooterT = TypeVar("_FooterT", bound="Footer")
 _MIN_NORMAL_OUTPUT_LINES = 2
@@ -209,9 +210,9 @@ class Footer:
         if self._finished:
             return
         try:
-            if self._clear_on_exit:
-                self.clear()
-            elif self._is_terminal:
+            # Release the terminal before calling user code for the final view.
+            self.clear()
+            if self._is_terminal and not self._clear_on_exit:
                 self._write_final_output()
         except BaseException as error:
             try:
@@ -299,16 +300,9 @@ class Footer:
         return self._columns
 
     def _view(self, columns: int) -> list[str]:
-        lines: list[str] = []
-        for widget in self._widgets:
-            lines.extend(
-                widget.view(
-                    columns,
-                    self._style,
-                    animation_step=self._animation_step,
-                )
-            )
-        return lines
+        widgets = snapshot_children(self._widgets)
+        blocks = view_children(widgets, columns, self._style, self._animation_step)
+        return [line for block in blocks for line in block]
 
     def _fit_footer(
         self,
@@ -329,15 +323,13 @@ class Footer:
         ]
 
     def _write_final_output(self) -> None:
-        lines: list[str] = []
         if not self._final_output_started:
             dimensions = _terminal_dimensions(self._stream)
             columns = dimensions.columns or self._columns or _FALLBACK_TEXT_WIDTH
             lines = self._view(columns)
+            if not lines:
+                return
 
-        self.clear()
-
-        if lines and not self._final_output_started:
             # A failed write may have emitted a prefix. Never replay the snapshot.
             output = "\n" + "\n".join(lines) + "\n"
             self._final_output_started = True

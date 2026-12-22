@@ -31,6 +31,14 @@ class Slot:
         # A child finalizer may re-enter the Slot, so release it outside the lock.
         del displaced
 
+    def _snapshot(self) -> Optional[Widget]:
+        """Resolve the current occupant without holding locks across slots."""
+        with self._lock:
+            widget = self._widget
+        if isinstance(widget, Slot):
+            return widget._snapshot()
+        return widget
+
     def view(
         self,
         columns: int,
@@ -38,8 +46,7 @@ class Slot:
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
-        with self._lock:
-            widget = self._widget
+        widget = self._snapshot()
         if widget is None:
             return []
         return widget.view(columns, style, animation_step=animation_step)

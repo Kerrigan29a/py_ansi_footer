@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from collections.abc import Generator, Iterable
+from collections.abc import Generator
 from contextlib import contextmanager
 from enum import Enum, auto
 from math import isfinite
@@ -14,6 +14,7 @@ from ansi_footer.segment import Segment, cell_width, clip_text, fit_text
 from ansi_footer.style import Style
 from ansi_footer.widgets._elapsed import format_eta
 from ansi_footer.widgets._eta import eta_segments
+from ansi_footer.widgets._layout import snapshot_children, view_children
 from ansi_footer.widgets._state import StatusState
 from ansi_footer.widgets.status import Status
 
@@ -72,27 +73,18 @@ class _GroupBase:
     ) -> list[str]:
         with self._lock:
             self._require_not_finishing()
-            widgets = list(self._widgets)
-            status_suffix = self._status_suffix(widgets, style)
-
-        lines = self._status._view_with_suffix(
-            columns,
-            status_suffix,
-            style,
-            animation_step=animation_step,
-        )
-        tree_columns = cell_width(style.tree.branch.render())
-        child_columns = max(0, columns - tree_columns)
-
-        visible_children: list[list[str]] = []
-        for widget in widgets:
-            child_lines = widget.view(
-                child_columns,
+            widgets = snapshot_children(self._widgets)
+            lines = self._status._view_with_eta(
+                columns,
+                self._status_eta(widgets, style),
                 style,
                 animation_step=animation_step,
             )
-            if child_lines:
-                visible_children.append(child_lines)
+
+        tree_columns = cell_width(style.tree.branch.render())
+        child_columns = max(0, columns - tree_columns)
+
+        visible_children = view_children(widgets, child_columns, style, animation_step)
 
         for index, child_lines in enumerate(visible_children):
             is_last = index == len(visible_children) - 1
@@ -105,7 +97,7 @@ class _GroupBase:
 
         return lines
 
-    def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
+    def _status_eta(self, widgets: list[Widget], style: Style) -> list[Segment]:
         return []
 
     def _require_running(self) -> None:
@@ -127,17 +119,9 @@ class _GroupBase:
             finally:
                 self._finishing = False
 
-    def _finished_stateful_children(self) -> list[tuple[Widget, StatusState]]:
-        children = _stateful_children(self._widgets)
-        if not children:
-            raise RuntimeError("group has no stateful widgets")
-        if any(state is StatusState.RUNNING for _, state in children):
-            raise RuntimeError("running child widgets cannot determine group state")
-        return children
-
 
 class Group(_GroupBase):
-    """Stateful visual group for nested live widgets."""
+    """Visual group whose outcome is chosen by the application."""
 
     def finish_as_success(self) -> None:
         with self._finish_transition():
@@ -151,100 +135,83 @@ class Group(_GroupBase):
         with self._finish_transition():
             self._status.finish_as_interrupted()
 
-    def finish_as_all_success(self) -> None:
-        with self._finish_transition():
-            children = self._finished_stateful_children()
-            _finish_status(self._status, children, require_all=True)
-
-    def finish_as_any_success(self) -> None:
-        with self._finish_transition():
-            children = self._finished_stateful_children()
-            _finish_status(self._status, children, require_all=False)
-
 
 class _AggregateGroup(_GroupBase):
-    """Fixed success policy with a matching parallel ETA estimate."""
+    """Derive the outcome from child states. Parallel ETA is opt-in."""
 
     _require_all: bool
-    _eta_mode = GroupEtaMode.PARALLEL
-    _final_eta_seconds: Optional[float] = None
-
-    def finish(self) -> None:
-        with self._finish_transition():
-            children = self._finished_stateful_children()
-            # Query providers before committing the transition so it can be retried.
-            final_eta = self._aggregate_eta(widget for widget, _ in children)
-            _finish_status(self._status, children, require_all=self._require_all)
-            self._final_eta_seconds = final_eta
-
-    def eta_seconds(self) -> Optional[float]:
-        with self._lock:
-            self._require_not_finishing()
-            return self._eta_seconds(self._widgets)
-
-    def _status_suffix(self, widgets: list[Widget], style: Style) -> list[Segment]:
-        if self._eta_mode is GroupEtaMode.NONE:
-            return []
-        eta = self._eta_seconds(widgets)
-        if eta is None and self.state is not StatusState.RUNNING:
-            eta = 0
-        return eta_segments(style.eta, format_eta(eta))
-
-    def _eta_seconds(self, widgets: list[Widget]) -> Optional[float]:
-        if self._eta_mode is GroupEtaMode.NONE:
-            return None
-        if self.state is not StatusState.RUNNING:
-            return self._final_eta_seconds
-
-        children = _stateful_children(widgets)
-        running = [widget for widget, state in children if state is StatusState.RUNNING]
-        if children and not running:
-            return 0
-        return self._aggregate_eta(running)
-
-    def _aggregate_eta(self, widgets: Iterable[Widget]) -> Optional[float]:
-        if self._eta_mode is GroupEtaMode.NONE:
-            return None
-        values = (eta for widget in widgets if (eta := _eta_for(widget)) is not None)
-        if self._require_all:
-            return max(values, default=None)
-        return min(values, default=None)
-
-
-class GroupAll(_AggregateGroup):
-    """Group that succeeds only when all stateful children succeed.
-
-    `eta_mode` is explicit because aggregate ETA is only meaningful when the
-    children run in parallel. Use `GroupEtaMode.NONE` for serial execution or
-    any other case where aggregate ETA would be misleading.
-    """
-
-    _require_all = True
 
     def __init__(
         self,
         text: object = "",
         *,
-        eta_mode: GroupEtaMode,
+        eta_mode: GroupEtaMode = GroupEtaMode.NONE,
         show_marker: bool = True,
         show_elapsed: bool = True,
     ) -> None:
         if not isinstance(eta_mode, GroupEtaMode):
             raise TypeError("eta_mode must be a GroupEtaMode")
-        super().__init__(
-            text,
-            show_marker=show_marker,
-            show_elapsed=show_elapsed,
-        )
+        super().__init__(text, show_marker=show_marker, show_elapsed=show_elapsed)
         self._eta_mode = eta_mode
+
+    def finish(self) -> None:
+        """Close the group once all participating children have finished."""
+        with self._finish_transition():
+            children = _stateful_children(snapshot_children(self._widgets))
+            states = [state for _, state in children]
+            if not states:
+                raise RuntimeError("group has no stateful widgets")
+            if StatusState.RUNNING in states:
+                raise RuntimeError("running child widgets cannot determine group state")
+
+            succeeds = all if self._require_all else any
+            if succeeds(state is StatusState.SUCCESS for state in states):
+                self._status.finish_as_success()
+            elif StatusState.FAILURE in states:
+                self._status.finish_as_failure()
+            else:
+                self._status.finish_as_interrupted()
+
+    def _has_live_eta(self) -> bool:
+        return (
+            self._eta_mode is GroupEtaMode.PARALLEL
+            and self.state is StatusState.RUNNING
+        )
+
+    def eta_seconds(self) -> Optional[float]:
+        with self._lock:
+            self._require_not_finishing()
+            if not self._has_live_eta():
+                return None
+            return self._aggregate_eta(snapshot_children(self._widgets))
+
+    def _status_eta(self, widgets: list[Widget], style: Style) -> list[Segment]:
+        if self._eta_mode is GroupEtaMode.NONE:
+            return []
+        # A closed group retains the timer columns without consulting its children.
+        remaining = (
+            self._aggregate_eta(widgets) if self.state is StatusState.RUNNING else None
+        )
+        return eta_segments(style.eta, format_eta(remaining))
+
+    def _aggregate_eta(self, widgets: list[Widget]) -> Optional[float]:
+        children = _stateful_children(widgets)
+        running = [widget for widget, state in children if state is StatusState.RUNNING]
+        if children and not running:
+            return 0
+        values = (eta for widget in running if (eta := _eta_for(widget)) is not None)
+        estimate = max if self._require_all else min
+        return estimate(values, default=None)
+
+
+class GroupAll(_AggregateGroup):
+    """Require every stateful child to succeed. Parallel ETA uses the slowest."""
+
+    _require_all = True
 
 
 class GroupAny(_AggregateGroup):
-    """Group that succeeds when any stateful child succeeds.
-
-    `GroupAny` ETA assumes parallel alternatives. It uses the minimum known
-    child ETA because the group can finish when the first alternative succeeds.
-    """
+    """Require at least one success. Parallel ETA uses the fastest alternative."""
 
     _require_all = False
 
@@ -278,21 +245,6 @@ def _stateful_children(widgets: list[Widget]) -> list[tuple[Widget, StatusState]
         for widget in widgets
         if isinstance(state := getattr(widget, "state", None), StatusState)
     ]
-
-
-def _finish_status(
-    status: Status,
-    children: list[tuple[Widget, StatusState]],
-    *,
-    require_all: bool,
-) -> None:
-    succeeds = all if require_all else any
-    if succeeds(state is StatusState.SUCCESS for _, state in children):
-        status.finish_as_success()
-    elif any(state is StatusState.FAILURE for _, state in children):
-        status.finish_as_failure()
-    else:
-        status.finish_as_interrupted()
 
 
 def _eta_for(widget: Widget) -> Optional[float]:

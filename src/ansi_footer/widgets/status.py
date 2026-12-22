@@ -3,9 +3,9 @@
 
 from typing import Optional
 
-from ansi_footer.segment import Segment, cell_width, content_segment
+from ansi_footer.segment import Segment, cell_width, content_segment, render_segments
 from ansi_footer.style import Style
-from ansi_footer.widgets._state import StatefulWidget
+from ansi_footer.widgets._state import StatefulWidget, StatusState
 from ansi_footer.widgets.text import fit_segments_with_suffix
 
 
@@ -44,17 +44,17 @@ class Status(StatefulWidget):
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
-        return self._view_with_suffix(
+        return self._view_with_eta(
             columns,
             [],
             style,
             animation_step=animation_step,
         )
 
-    def _view_with_suffix(
+    def _view_with_eta(
         self,
         columns: int,
-        suffix: list[Segment],
+        eta: list[Segment],
         style: Style,
         *,
         animation_step: Optional[int] = None,
@@ -63,6 +63,7 @@ class Status(StatefulWidget):
             content_segment = self._content
             marker = self._marker_segment(style, animation_step)
             elapsed = self._elapsed.text()
+            running = self._state is StatusState.RUNNING
         content: list[Segment] = []
         if marker is not None:
             content.append(marker)
@@ -70,11 +71,19 @@ class Status(StatefulWidget):
             if content:
                 content.append(Segment(" "))
             content.append(content_segment)
-        suffix_segments = list(suffix)
+        suffix_segments: list[Segment] = []
         if elapsed:
-            if suffix_segments:
-                suffix_segments.append(Segment(" "))
             suffix_segments.append(Segment(elapsed))
+            if eta:
+                eta_width = 1 + cell_width(render_segments(eta))
+                if len(elapsed) + eta_width + bool(content) > columns:
+                    eta = []
+                elif not running:
+                    columns -= eta_width
+                else:
+                    suffix_segments.append(Segment(" "))
+        if running:
+            suffix_segments.extend(eta)
         if content and suffix_segments:
             suffix_segments.insert(0, Segment(" "))
         return [

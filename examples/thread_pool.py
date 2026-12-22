@@ -1,166 +1,54 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-import random
+"""Let workers report progress while the main thread owns terminal output."""
+
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
-from enum import Enum, auto
-from threading import Event, Lock
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from ansi_footer import (
-    Footer,
-    GroupAll,
-    GroupEtaMode,
-    Progress,
-)
+from ansi_footer import Footer, GroupAll, GroupEtaMode, Progress
 
 from _style_argument import parse_style_argument
 
 
-class TaskOutcome(Enum):
-    SUCCESS = auto()
-    FAILURE = auto()
-    INTERRUPTED = auto()
-
-
-OnProgress = Callable[[], None]
-Log = Callable[[str], None]
-TaskRun = Callable[[], TaskOutcome]
-
-
-def task_with_limit(
-    name: str,
-    total: int,
-    stop_event: Event,
-    on_progress: OnProgress,
-    log: Log,
-) -> TaskOutcome:
-    for _ in range(total):
-        if stop_event.wait(random.uniform(0.01, 0.1)):
-            log(f"{name} interrupted from outside")
-            return TaskOutcome.INTERRUPTED
-
-        if random.random() < 0.3:
-            log(f"Message from {name}")
-        if random.random() < 0.007:
-            log(f"{name} failed, propagating failure to other tasks")
-            return TaskOutcome.FAILURE
+def download(steps: int, on_progress: Callable[[], None]) -> None:
+    for _ in range(steps):
+        time.sleep(0.05)
         on_progress()
-    log(f"{name} finished successfully")
-    return TaskOutcome.SUCCESS
-
-
-def _make_task(
-    name: str,
-    total: int,
-    stop_event: Event,
-    output_lock: Lock,
-) -> tuple[TaskRun, Progress]:
-    progress = Progress(label=name, total=total, unit="steps")
-
-    def log(message: str) -> None:
-        with output_lock:
-            print(message)
-
-    def task() -> TaskOutcome:
-        return task_with_limit(name, total, stop_event, progress.advance, log)
-
-    return task, progress
-
-
-def _run_task(task: tuple[TaskRun, Progress]) -> TaskOutcome:
-    run, progress = task
-
-    try:
-        outcome = run()
-    except Exception:
-        progress.finish_as_failure()
-        raise
-
-    if outcome is TaskOutcome.SUCCESS:
-        progress.finish_as_success()
-    elif outcome is TaskOutcome.FAILURE:
-        progress.finish_as_failure()
-    else:
-        progress.finish_as_interrupted()
-    return outcome
-
-
-def _run_until_failure(
-    *tasks: tuple[TaskRun, Progress],
-    stop_event: Event,
-    group: GroupAll,
-    footer: Footer,
-    output_lock: Lock,
-) -> bool:
-    failed = False
-
-    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
-        futures: set[Future[TaskOutcome]] = {
-            pool.submit(_run_task, task) for task in tasks
-        }
-
-        while futures:
-            for future in list(futures):
-                if not future.done():
-                    continue
-
-                futures.remove(future)
-                try:
-                    outcome = future.result()
-                except Exception:
-                    outcome = TaskOutcome.FAILURE
-
-                if outcome is TaskOutcome.FAILURE:
-                    failed = True
-                    stop_event.set()
-                elif outcome is TaskOutcome.INTERRUPTED:
-                    failed = True
-
-            group.update(f"Running {len(futures)} tasks")
-            with output_lock:
-                footer.set_title(f"{len(futures)} tasks remaining")
-                footer.render()
-            time.sleep(0.1)
-
-    if failed:
-        group.update("Some tasks failed")
-    else:
-        group.update("All tasks complete!")
-    group.finish()
-    with output_lock:
-        footer.set_title("0 tasks remaining")
-        footer.render()
-    return not failed
 
 
 def main() -> None:
-    style = parse_style_argument("Run parallel progress tasks.")
-
-    group = GroupAll("Starting", eta_mode=GroupEtaMode.PARALLEL)
-
-    print("Starting tasks...")
-    output_lock = Lock()
-    stop_event = Event()
+    style = parse_style_argument("Show several downloads in parallel.")
+    files = {"Index": 20, "Images": 45, "Archive": 70}
 
     with Footer(clear_on_exit=False, style=style) as footer:
-        footer.add(group)
-        tasks = (
-            _make_task("Task 1", 50, stop_event, output_lock),
-            _make_task("Task 2", 50, stop_event, output_lock),
-            _make_task("Task 3", 50, stop_event, output_lock),
-        )
-        for _, progress in tasks:
-            group.add(progress)
+        group = footer.add(GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL))
+        with ThreadPoolExecutor(max_workers=len(files)) as pool:
+            jobs = {}
+            for name, steps in files.items():
+                bar = group.add(Progress(label=name, total=steps))
+                future = pool.submit(download, steps, bar.advance)
+                jobs[future] = (name, bar)
 
-        _run_until_failure(
-            *tasks,
-            stop_event=stop_event,
-            group=group,
-            footer=footer,
-            output_lock=output_lock,
-        )
+            pending = set(jobs)
+            while pending:
+                group.update(f"Downloads ({len(pending)} remaining)")
+                footer.render()
+                done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+                for future in done:
+                    name, bar = jobs[future]
+                    if future.exception() is None:
+                        bar.finish_as_success()
+                        print(f"Downloaded {name}")
+                    else:
+                        bar.finish_as_failure()
+
+        group.update("Downloads")
+        group.finish()
+        # Propagate worker errors after recording every outcome.
+        for future in jobs:
+            future.result()
 
 
 if __name__ == "__main__":

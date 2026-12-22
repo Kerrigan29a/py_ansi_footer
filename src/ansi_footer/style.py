@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
 from dataclasses import dataclass, replace
-from typing import TypeVar
+from typing import Optional, TypeVar
 
 import wcwidth
 
@@ -16,6 +16,10 @@ _StatusStyleT = TypeVar("_StatusStyleT", bound="StatusStyle")
 _ProgressStyleT = TypeVar("_ProgressStyleT", bound="ProgressStyle")
 _TreeStyleT = TypeVar("_TreeStyleT", bound="TreeStyle")
 _EtaStyleT = TypeVar("_EtaStyleT", bound="EtaStyle")
+
+
+def _formatted(segment: Segment, spec: Optional[Format]) -> Segment:
+    return segment if spec is None else segment.with_format(*spec)
 
 
 def _require_segment_width(segment: Segment, name: str, *widths: int) -> None:
@@ -62,17 +66,17 @@ class StatusStyle:
     def with_format(
         self: _StatusStyleT,
         *,
-        running: Format = NO_FORMAT,
-        success: Format = NO_FORMAT,
-        failure: Format = NO_FORMAT,
-        interrupted: Format = NO_FORMAT,
+        running: Optional[Format] = None,
+        success: Optional[Format] = None,
+        failure: Optional[Format] = None,
+        interrupted: Optional[Format] = None,
     ) -> _StatusStyleT:
         return replace(
             self,
-            running=tuple(segment.with_format(*running) for segment in self.running),
-            success=self.success.with_format(*success),
-            failure=self.failure.with_format(*failure),
-            interrupted=self.interrupted.with_format(*interrupted),
+            running=tuple(_formatted(frame, running) for frame in self.running),
+            success=_formatted(self.success, success),
+            failure=_formatted(self.failure, failure),
+            interrupted=_formatted(self.interrupted, interrupted),
         )
 
 
@@ -105,19 +109,19 @@ class ProgressStyle:
     def with_format(
         self: _ProgressStyleT,
         *,
-        filled: Format = NO_FORMAT,
-        head: Format = NO_FORMAT,
-        empty: Format = NO_FORMAT,
-        open: Format = NO_FORMAT,
-        close: Format = NO_FORMAT,
+        filled: Optional[Format] = None,
+        head: Optional[Format] = None,
+        empty: Optional[Format] = None,
+        open: Optional[Format] = None,
+        close: Optional[Format] = None,
     ) -> _ProgressStyleT:
         return replace(
             self,
-            filled=self.filled.with_format(*filled),
-            head=self.head.with_format(*head),
-            empty=self.empty.with_format(*empty),
-            open=self.open.with_format(*open),
-            close=self.close.with_format(*close),
+            filled=_formatted(self.filled, filled),
+            head=_formatted(self.head, head),
+            empty=_formatted(self.empty, empty),
+            open=_formatted(self.open, open),
+            close=_formatted(self.close, close),
         )
 
 
@@ -137,17 +141,17 @@ class TreeStyle:
     def with_format(
         self: _TreeStyleT,
         *,
-        branch: Format = NO_FORMAT,
-        last: Format = NO_FORMAT,
-        continuation: Format = NO_FORMAT,
-        indent: Format = NO_FORMAT,
+        branch: Optional[Format] = None,
+        last: Optional[Format] = None,
+        continuation: Optional[Format] = None,
+        indent: Optional[Format] = None,
     ) -> _TreeStyleT:
         return replace(
             self,
-            branch=self.branch.with_format(*branch),
-            last=self.last.with_format(*last),
-            continuation=self.continuation.with_format(*continuation),
-            indent=self.indent.with_format(*indent),
+            branch=_formatted(self.branch, branch),
+            last=_formatted(self.last, last),
+            continuation=_formatted(self.continuation, continuation),
+            indent=_formatted(self.indent, indent),
         )
 
 
@@ -160,15 +164,15 @@ class EtaStyle:
     def with_format(
         self: _EtaStyleT,
         *,
-        open: Format = NO_FORMAT,
-        symbol: Format = NO_FORMAT,
-        close: Format = NO_FORMAT,
+        open: Optional[Format] = None,
+        symbol: Optional[Format] = None,
+        close: Optional[Format] = None,
     ) -> _EtaStyleT:
         return replace(
             self,
-            open=self.open.with_format(*open),
-            symbol=self.symbol.with_format(*symbol),
-            close=self.close.with_format(*close),
+            open=_formatted(self.open, open),
+            symbol=_formatted(self.symbol, symbol),
+            close=_formatted(self.close, close),
         )
 
 
@@ -182,29 +186,17 @@ def fg_8bit(code: int) -> str:
     return f"\033[38;5;{code}m"
 
 
-DARK_RED = fg_8bit(160)
-DARK_GREEN = fg_8bit(34)
-DARK_BLUE = fg_8bit(32)
-DARK_YELLOW = fg_8bit(178)
-DARK_GRAY = fg_8bit(239)
+DARK_RUNNING = DARK_BLUE = fg_8bit(32)
+DARK_SUCCESS = DARK_GREEN = fg_8bit(34)
+DARK_FAILURE = DARK_RED = fg_8bit(160)
+DARK_INTERRUPTED = DARK_YELLOW = fg_8bit(178)
+DARK_SECONDARY = DARK_GRAY = fg_8bit(239)
 
-LIGHT_RED = fg_8bit(124)
-LIGHT_GREEN = fg_8bit(28)
-LIGHT_BLUE = fg_8bit(25)
-LIGHT_YELLOW = fg_8bit(136)
-LIGHT_GRAY = fg_8bit(253)
-
-DARK_RUNNING = DARK_BLUE
-DARK_SUCCESS = DARK_GREEN
-DARK_FAILURE = DARK_RED
-DARK_INTERRUPTED = DARK_YELLOW
-DARK_SECONDARY = DARK_GRAY
-
-LIGHT_RUNNING = LIGHT_BLUE
-LIGHT_SUCCESS = LIGHT_GREEN
-LIGHT_FAILURE = LIGHT_RED
-LIGHT_INTERRUPTED = LIGHT_YELLOW
-LIGHT_SECONDARY = LIGHT_GRAY
+LIGHT_RUNNING = LIGHT_BLUE = fg_8bit(25)
+LIGHT_SUCCESS = LIGHT_GREEN = fg_8bit(28)
+LIGHT_FAILURE = LIGHT_RED = fg_8bit(124)
+LIGHT_INTERRUPTED = LIGHT_YELLOW = fg_8bit(136)
+LIGHT_SECONDARY = LIGHT_GRAY = fg_8bit(253)
 
 
 @dataclass(frozen=True)
@@ -271,6 +263,13 @@ class ASCIIStyle(Style):
     ellipsis: Segment = Segment("~")
 
 
+def _colored_tree(color: str) -> TreeStyle:
+    muted = (color, RESET)
+    return DEFAULT_STYLE.tree.with_format(
+        branch=muted, last=muted, continuation=muted, indent=muted
+    )
+
+
 @dataclass(frozen=True)
 class DarkStyle(Style):
     progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(
@@ -282,12 +281,7 @@ class DarkStyle(Style):
         failure=(DARK_FAILURE, RESET),
         interrupted=(DARK_INTERRUPTED, RESET),
     )
-    tree: TreeStyle = DEFAULT_STYLE.tree.with_format(
-        branch=(DARK_SECONDARY, RESET),
-        last=(DARK_SECONDARY, RESET),
-        continuation=(DARK_SECONDARY, RESET),
-        indent=(DARK_SECONDARY, RESET),
-    )
+    tree: TreeStyle = _colored_tree(DARK_SECONDARY)
     ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(DARK_SECONDARY, RESET)
 
 
@@ -302,10 +296,5 @@ class LightStyle(Style):
         failure=(LIGHT_FAILURE, RESET),
         interrupted=(LIGHT_INTERRUPTED, RESET),
     )
-    tree: TreeStyle = DEFAULT_STYLE.tree.with_format(
-        branch=(LIGHT_SECONDARY, RESET),
-        last=(LIGHT_SECONDARY, RESET),
-        continuation=(LIGHT_SECONDARY, RESET),
-        indent=(LIGHT_SECONDARY, RESET),
-    )
+    tree: TreeStyle = _colored_tree(LIGHT_SECONDARY)
     ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(LIGHT_SECONDARY, RESET)

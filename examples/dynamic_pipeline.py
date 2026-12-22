@@ -5,13 +5,7 @@
 
 import time
 
-from ansi_footer import (
-    Footer,
-    Group,
-    Progress,
-    Slot,
-    Status,
-)
+from ansi_footer import Footer, Group, Progress, Slot, Status
 
 from _style_argument import parse_style_argument
 
@@ -19,23 +13,19 @@ from _style_argument import parse_style_argument
 def main() -> None:
     style = parse_style_argument("Run a dynamic sequential pipeline.")
 
-    pipeline = Group("Pipeline")
-    operation = pipeline.add(Slot())
-
-    print("Starting pipeline...")
     with Footer(clear_on_exit=False, style=style) as footer:
-        footer.add(pipeline)
+        pipeline = footer.add(Group("Pipeline"))
+        operation = pipeline.add(Slot())
 
         discovery = operation.set(Status("Discovering files"))
         footer.render()
-        time.sleep(0.02)
+        time.sleep(0.5)
         discovery.finish_as_success()
-        footer.render()
-        print("Discovered 4 files")
+        print("Discovered 10 files")
 
-        transfer = operation.set(Progress(label="Transferring", total=4, unit="files"))
-        for _ in range(4):
-            time.sleep(0.02)
+        transfer = operation.set(Progress(label="Transferring", total=10, unit="files"))
+        for _ in range(transfer.total):
+            time.sleep(0.15)
             transfer.advance()
             footer.render()
 
@@ -43,7 +33,6 @@ def main() -> None:
         operation.clear()
         pipeline.update("Pipeline complete")
         pipeline.finish_as_success()
-        footer.render()
 
 
 if __name__ == "__main__":

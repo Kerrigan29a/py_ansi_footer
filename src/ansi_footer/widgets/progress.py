@@ -5,17 +5,36 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ansi_footer._validation import require_non_negative_int, require_positive_int
-from ansi_footer.segment import cell_width, clip_text, content_segment
+from ansi_footer.segment import (
+    cell_width,
+    clip_text,
+    content_segment,
+    fit_text,
+    render_segments,
+)
 from ansi_footer.style import ProgressStyle, Style
 from ansi_footer.widgets._elapsed import format_eta
 from ansi_footer.widgets._eta import eta_segments
-from ansi_footer.widgets._state import StatefulWidget
+from ansi_footer.widgets._state import StatefulWidget, StatusState
 
 
 @dataclass(frozen=True)
 class _ProgressRegion:
     text: str
     flexible: bool = False
+
+
+@dataclass(frozen=True)
+class _ProgressRow:
+    current: int
+    total: int
+    marker: str
+    label: str
+    unit: str
+    percent: str
+    elapsed: str
+    eta: str
+    eta_width: int
 
 
 def _progress_bar(current: int, total: int, width: int, style: ProgressStyle) -> str:
@@ -39,13 +58,9 @@ def _fit_progress_regions(
     *,
     style: Style,
 ) -> str:
-    if columns <= 0:
-        return ""
-
     full_text = "".join(region.text for region in regions)
-    total_columns = cell_width(full_text)
-    if total_columns <= columns:
-        return f"{full_text}{' ' * (columns - total_columns)}"
+    if cell_width(full_text) <= columns:
+        return full_text.rstrip(" ")
 
     ellipsis = style.ellipsis.render()
     ellipsis_columns = cell_width(ellipsis)
@@ -78,6 +93,71 @@ def _eta_seconds(elapsed_seconds: float, current: int, total: int) -> Optional[f
     return (elapsed_seconds / current) * remaining
 
 
+def _pad(text: str, width: int) -> str:
+    return text + " " * (width - cell_width(text))
+
+
+def _progress_lines(rows: list[_ProgressRow], columns: int, style: Style) -> list[str]:
+    if columns <= 0:
+        return [""] * len(rows)
+
+    opening = style.progress.open.render()
+    closing = style.progress.close.render()
+    label_width = max(cell_width(row.marker + row.label) for row in rows)
+    if len(rows) > 1:
+        # A long label must not push every sibling's bar off screen.
+        marker_width = max(cell_width(row.marker) for row in rows)
+        label_width = min(label_width, max(marker_width + 1, columns // 2))
+    digits = len(str(max(row.total for row in rows)))
+    unit_width = max(cell_width(row.unit) for row in rows)
+    percent_width = max(len(row.percent) for row in rows)
+    elapsed_width = max(len(row.elapsed) for row in rows)
+    eta_width = max(row.eta_width for row in rows)
+
+    # Keep one bar cell. Drop whole timers, starting with the ETA.
+    fixed_width = (
+        label_width
+        + cell_width(opening)
+        + cell_width(closing)
+        + 2 * digits
+        + len(" /")
+        + unit_width
+        + percent_width
+    )
+    bar_width = max(1, columns - fixed_width)
+    if eta_width + elapsed_width >= bar_width:
+        eta_width = 0
+    if elapsed_width >= bar_width:
+        elapsed_width = 0
+    bar_width -= eta_width + elapsed_width
+
+    lines = []
+    for row in rows:
+        available = label_width - cell_width(row.marker)
+        label = row.label
+        if cell_width(label) > available:
+            label = fit_text(label, available - 1, ellipsis=style.ellipsis) + " "
+        regions = [
+            _ProgressRegion(row.marker),
+            _ProgressRegion(_pad(label, available), flexible=True),
+            _ProgressRegion(opening),
+            _ProgressRegion(
+                _progress_bar(row.current, row.total, bar_width, style.progress)
+            ),
+            _ProgressRegion(closing),
+            _ProgressRegion(f" {row.current:>{digits}}/{row.total:<{digits}}"),
+            _ProgressRegion(_pad(row.unit, unit_width), flexible=True),
+            _ProgressRegion(row.percent.rjust(percent_width)),
+        ]
+        if elapsed_width:
+            regions.append(_ProgressRegion(row.elapsed.rjust(elapsed_width)))
+        if eta_width and row.eta:
+            padding = " " * (eta_width - row.eta_width)
+            regions.append(_ProgressRegion(padding + row.eta))
+        lines.append(_fit_progress_regions(regions, columns, style=style))
+    return lines
+
+
 def _validate_current(current: int, total: int) -> int:
     current = require_non_negative_int(current, "current")
     if current > total:
@@ -93,7 +173,8 @@ class Progress(StatefulWidget):
 
     `show_marker` controls the state marker shown before a non-empty label.
     `show_elapsed` controls the right-side elapsed time counter.
-    `show_eta` controls the remaining time estimate, which freezes on finish.
+    `show_eta` places the estimate after elapsed time. The bar keeps its width
+    when the estimate disappears on finish.
     """
 
     def __init__(
@@ -129,12 +210,13 @@ class Progress(StatefulWidget):
             return self._total
 
     def eta_seconds(self) -> Optional[float]:
+        """Return the remaining time, or None if unknown or finished."""
         with self._lock:
-            current = self._current
-            total = self._total
-            elapsed_seconds = self._elapsed.elapsed_seconds()
-
-        return _eta_seconds(elapsed_seconds, current, total)
+            if self._state is not StatusState.RUNNING:
+                return None
+            return _eta_seconds(
+                self._elapsed.elapsed_seconds(), self._current, self._total
+            )
 
     def update(self, current: int, /) -> None:
         with self._lock:
@@ -156,6 +238,9 @@ class Progress(StatefulWidget):
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
+        return _progress_lines([self._row(style, animation_step)], columns, style)
+
+    def _row(self, style: Style, animation_step: Optional[int]) -> _ProgressRow:
         with self._lock:
             current = self._current
             total = self._total
@@ -163,49 +248,35 @@ class Progress(StatefulWidget):
             label = self._label
             show_percent = self._show_percent
             show_eta = self._show_eta
+            running = self._state is StatusState.RUNNING
             elapsed_seconds = self._elapsed.elapsed_seconds()
             elapsed = self._elapsed.text_for(elapsed_seconds)
             marker = self._marker_segment(style, animation_step)
 
-        if columns <= 0:
-            return [""]
-
         label_text = label.render()
         unit_text = unit.render()
-        prefix: list[_ProgressRegion] = []
+        marker_text = ""
         if cell_width(label_text) > 0:
             if marker is not None:
-                prefix.append(_ProgressRegion(marker.render()))
-                prefix.append(_ProgressRegion(" "))
-            prefix.append(_ProgressRegion(label_text, flexible=True))
-            prefix.append(_ProgressRegion(" "))
-        prefix.append(_ProgressRegion(style.progress.open.render()))
+                marker_text = marker.render()
+                label_text = " " + label_text
+            label_text += " "
+        else:
+            label_text = ""
 
-        value_width = len(str(total))
-        suffix = [
-            _ProgressRegion(style.progress.close.render()),
-            _ProgressRegion(f" {current:>{value_width}}/{total}"),
-        ]
-        if cell_width(unit_text) > 0:
-            suffix.append(_ProgressRegion(" "))
-            suffix.append(_ProgressRegion(unit_text, flexible=True))
-        if show_percent:
-            suffix.append(_ProgressRegion(f" {current * 100 // total:3}%"))
+        eta_text = ""
         if show_eta:
             eta = format_eta(_eta_seconds(elapsed_seconds, current, total))
-            suffix.append(_ProgressRegion(" "))
-            suffix.extend(
-                _ProgressRegion(segment.render())
-                for segment in eta_segments(style.eta, eta)
-            )
-        if elapsed:
-            suffix.append(_ProgressRegion(f" {elapsed}"))
+            eta_text = " " + render_segments(eta_segments(style.eta, eta))
 
-        prefix_text = "".join(region.text for region in prefix)
-        suffix_text = "".join(region.text for region in suffix)
-        # A one-cell placeholder keeps the two sides separate during measurement.
-        minimum_width = cell_width(f"{prefix_text} {suffix_text}")
-        bar_width = 1 + max(0, columns - minimum_width)
-        bar = _progress_bar(current, total, bar_width, style.progress)
-        regions = [*prefix, _ProgressRegion(bar), *suffix]
-        return [_fit_progress_regions(regions, columns, style=style)]
+        return _ProgressRow(
+            current=current,
+            total=total,
+            marker=marker_text,
+            label=label_text,
+            unit=f" {unit_text}" if cell_width(unit_text) else "",
+            percent=f" {current * 100 // total:3}%" if show_percent else "",
+            elapsed=f" {elapsed}" if elapsed else "",
+            eta=eta_text if running else "",
+            eta_width=cell_width(eta_text),
+        )
