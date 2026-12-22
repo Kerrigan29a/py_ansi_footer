@@ -3,7 +3,7 @@
 
 """ANSI terminal live regions and progress widgets."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from ansi_footer._errors import PresentationError
 from ansi_footer.footer import Footer
