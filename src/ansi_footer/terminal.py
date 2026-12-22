@@ -5,10 +5,10 @@ import os
 import sys
 import time
 from types import ModuleType
-from typing import TextIO
+from typing import Optional, TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
-from ansi_footer._errors import PresentationError
+from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._terminal_io import _write_bytes, _write_text
 from ansi_footer._windows_console import is_windows_console_input
 
@@ -17,17 +17,13 @@ _CTRL_C_BYTE = b"\x03"
 _CTRL_C_CHARACTER = "\x03"
 _MAX_RESPONSE_BYTES = 256
 
-################################################################################
-# region Background Query
-###
-
 
 def has_dark_background(
     fallback: bool = True,
     timeout: float = 2,
     *,
-    input_stream: TextIO | None = None,
-    output_stream: TextIO | None = None,
+    input_stream: Optional[TextIO] = None,
+    output_stream: Optional[TextIO] = None,
 ) -> bool:
     """Return whether the terminal reports a dark background.
 
@@ -75,7 +71,7 @@ def _query_background_color(
     timeout: float,
     input_stream: TextIO,
     output: TextIO,
-) -> tuple[int, int, int] | None:
+) -> Optional[tuple[int, int, int]]:
     response = _read_background_response(timeout, input_stream, output)
     if response is None:
         return None
@@ -86,7 +82,7 @@ def _read_background_response(
     timeout: float,
     input_stream: TextIO,
     output: TextIO,
-) -> str | None:
+) -> Optional[str]:
     if not _streams_are_terminals(input_stream, output):
         return None
     if sys.platform == "win32":
@@ -96,7 +92,7 @@ def _read_background_response(
     return _read_posix_response(timeout, input_stream, output)
 
 
-def _parse_background_response(response: str) -> tuple[int, int, int] | None:
+def _parse_background_response(response: str) -> Optional[tuple[int, int, int]]:
     marker = "\033]11;"
     start = response.find(marker)
     if start < 0:
@@ -107,17 +103,11 @@ def _parse_background_response(response: str) -> tuple[int, int, int] | None:
     return parse_color(response[start:end])
 
 
-# endregion
-################################################################################
-# region Background Query - POSIX
-###
-
-
 def _read_posix_response(
     timeout: float,
     input_stream: TextIO,
     output: TextIO,
-) -> str | None:
+) -> Optional[str]:
     try:
         import select
         import termios
@@ -153,8 +143,8 @@ def _read_posix_response(
         try:
             _restore_posix_terminal(termios, input_fd, old_attributes)
         except PresentationError as cleanup_error:
-            error.add_note(
-                f"Terminal input-mode restoration also failed: {cleanup_error}"
+            add_note(
+                error, f"Terminal input-mode restoration also failed: {cleanup_error}"
             )
         raise
     else:
@@ -206,13 +196,7 @@ def _read_posix_response_bytes(input_fd: int, timeout: float) -> str:
     return response.decode(errors="ignore")
 
 
-# endregion
-################################################################################
-# region Background Query - Windows
-###
-
-
-def _read_windows_response(timeout: float, output: TextIO) -> str | None:
+def _read_windows_response(timeout: float, output: TextIO) -> Optional[str]:
     try:
         import importlib
 
@@ -250,12 +234,6 @@ def _read_windows_response_characters(msvcrt: ModuleType, timeout: float) -> str
     return "".join(response)
 
 
-# endregion
-################################################################################
-# region Common
-###
-
-
 def _streams_are_terminals(input_stream: TextIO, output: TextIO) -> bool:
     try:
         return os.isatty(input_stream.fileno()) and os.isatty(output.fileno())
@@ -275,7 +253,3 @@ def _response_end(response: str, start: int) -> int:
     if not terminators:
         return len(response)
     return min(terminators)
-
-
-# endregion
-################################################################################

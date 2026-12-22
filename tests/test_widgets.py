@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from queue import Empty, Queue
 from threading import Event, RLock, current_thread, local
-from typing import Any, Self
+from typing import Any
 from unicodedata import east_asian_width
 from unittest import TestCase
 from unittest.mock import patch
@@ -81,7 +83,7 @@ class LockProbe:
         self.waiter_signals: Queue[str] = Queue()
         self.release_holder = Event()
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> LockProbe:
         depth = int(getattr(self._depth, "value", 0))
         outermost = depth == 0
         thread_name = current_thread().name
@@ -148,7 +150,7 @@ class ReentrantLockProbe:
         self._lock = RLock()
         self.depth = 0
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> ReentrantLockProbe:
         self._lock.acquire()
         self.depth += 1
         return self
@@ -1098,7 +1100,7 @@ class StatusTests(TestCase):
         status.view(80, DEFAULT_STYLE)
         status.view(80, DEFAULT_STYLE)
 
-        self.assertEqual(status._state._standalone_animation_step, 0)
+        self.assertEqual(status._standalone_animation_step, 0)
 
     def test_hidden_empty_status_has_no_separator_before_elapsed(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -2122,6 +2124,22 @@ class GroupTests(TestCase):
         self.assertTrue(line.startswith("⠋ Tasks"))
         self.assertTrue(line.endswith("(℮ --:--:--)"))
         self.assertEqual(len(line), 30)
+
+    def test_group_reads_each_child_state_once_when_eta_is_unknown(self) -> None:
+        class CountingChild(EtaSpyWidget):
+            reads = 0
+
+            @property
+            def state(self) -> StatusState:
+                self.reads += 1
+                return super().state
+
+        for group in (GroupAll(eta_mode=GroupEtaMode.PARALLEL), GroupAny()):
+            with self.subTest(group=type(group).__name__):
+                child = group.add(CountingChild([], None))
+                self.assertIsNone(group.eta_seconds())
+                self.assertEqual(child.reads, 1)
+                self.assertEqual(child.eta_calls, 1)
 
     def test_group_eta_renders_next_to_elapsed(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -3283,6 +3301,20 @@ class ProgressTests(TestCase):
         self.assertEqual(
             progress.view(visible_columns(expected), ASCII_STYLE), [expected]
         )
+
+    def test_progress_bar_rounds_partial_cells_exactly_for_large_totals(self) -> None:
+        total = 10**18
+        progress = Progress(total=total, show_elapsed=False, show_eta=False)
+        for current, bar in (
+            (total // 2, "####>-----"),
+            (total // 2 + 1, "#####>----"),
+            (total - 1, "#########>"),
+            (total, "##########"),
+        ):
+            with self.subTest(current=current):
+                progress.update(current)
+                expected = f"[{bar}] {current:19}/{total}"
+                self.assertEqual(progress.view(len(expected), ASCII_STYLE), [expected])
 
     def test_progress_can_show_unit_after_ratio(self) -> None:
         progress = Progress(

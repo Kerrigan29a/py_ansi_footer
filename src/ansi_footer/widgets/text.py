@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
 from threading import RLock
+from typing import Optional
 
 from ansi_footer.segment import (
     Segment,
@@ -95,7 +96,7 @@ class Text:
         columns: int,
         style: Style,
         *,
-        animation_step: int | None = None,
+        animation_step: Optional[int] = None,
     ) -> list[str]:
         with self._lock:
             content = self._content

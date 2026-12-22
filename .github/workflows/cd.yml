@@ -10,52 +10,9 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12", "3.13", "3.14", "3.14t"]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-
-      - name: Disable GIL for free-threaded Python
-        if: ${{ endsWith(matrix.python-version, 't') }}
-        run: echo "PYTHON_GIL=0" >> "$GITHUB_ENV"
-
-      - name: Check free-threaded runtime
-        if: ${{ endsWith(matrix.python-version, 't') }}
-        run: |
-          python -VV
-          python -c 'import sys, sysconfig; assert sysconfig.get_config_var("Py_GIL_DISABLED") == 1; assert sys._is_gil_enabled() is False'
-
-      - name: Install package and development tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
-
-      - name: Check release version
-        run: python scripts/check_release_version.py "$GITHUB_REF_NAME" --check-installed
-
-      - name: Verify source
-        run: python scripts/verify.py
-
-      - name: Verify distributions
-        run: python scripts/verify_distributions.py
-
-      - name: Upload release distributions
-        if: ${{ matrix.python-version == '3.14' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: release-distributions
-          path: dist/*
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
 
   release:
     runs-on: ubuntu-latest

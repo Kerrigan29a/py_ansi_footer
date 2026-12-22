@@ -2,29 +2,17 @@
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
 from threading import Lock
-from typing import Protocol, TypeVar
+from typing import Optional
 
+from ansi_footer._widget import Widget, WidgetT
 from ansi_footer.style import Style
-
-
-class Widget(Protocol):
-    def view(
-        self,
-        columns: int,
-        style: Style,
-        *,
-        animation_step: int | None = None,
-    ) -> list[str]: ...
-
-
-WidgetT = TypeVar("WidgetT", bound=Widget)
 
 
 class Slot:
     """Stable visual position whose widget can change over time."""
 
     def __init__(self) -> None:
-        self._widget: Widget | None = None
+        self._widget: Optional[Widget] = None
         self._lock = Lock()
 
     def set(self, widget: WidgetT) -> WidgetT:
@@ -36,7 +24,7 @@ class Slot:
     def clear(self) -> None:
         self._replace(None)
 
-    def _replace(self, widget: Widget | None) -> None:
+    def _replace(self, widget: Optional[Widget]) -> None:
         with self._lock:
             displaced = self._widget
             self._widget = widget
@@ -48,7 +36,7 @@ class Slot:
         columns: int,
         style: Style,
         *,
-        animation_step: int | None = None,
+        animation_step: Optional[int] = None,
     ) -> list[str]:
         with self._lock:
             widget = self._widget

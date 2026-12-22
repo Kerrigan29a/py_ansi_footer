@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from __future__ import annotations
+
 import os
 import sys
 from collections.abc import Callable
@@ -1653,7 +1655,7 @@ class FooterTests(TestCase):
         body_context = LookupError("body context")
         body_error.__cause__ = body_cause
         body_error.__context__ = body_context
-        body_error.add_note("existing note")
+        body_error.__dict__["__notes__"] = ["existing note"]
 
         with (
             patch.object(
@@ -1670,7 +1672,7 @@ class FooterTests(TestCase):
         self.assertIs(caught.exception.__cause__, body_cause)
         self.assertIs(caught.exception.__context__, body_context)
         self.assertEqual(
-            caught.exception.__notes__,
+            getattr(caught.exception, "__notes__"),
             [
                 "existing note",
                 "Footer cleanup also failed: cleanup failed",
@@ -1989,7 +1991,7 @@ class FooterTests(TestCase):
     ) -> None:
         footer = Footer(stream=TerminalStringIO(), clear_on_exit=False)
         final_error = PresentationError("final output failed")
-        final_error.add_note("existing note")
+        final_error.__dict__["__notes__"] = ["existing note"]
         title_error = PresentationError("title restore failed")
 
         with (
@@ -2008,7 +2010,7 @@ class FooterTests(TestCase):
 
         self.assertIs(caught.exception, final_error)
         self.assertEqual(
-            caught.exception.__notes__,
+            getattr(caught.exception, "__notes__"),
             [
                 "existing note",
                 "Footer title restoration also failed: title restore failed",

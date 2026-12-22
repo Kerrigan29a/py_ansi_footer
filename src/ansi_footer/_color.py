@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
 import re
+from typing import Optional
 
 _RGB_PATTERN = re.compile(r"^rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)$")
 _HEX_PATTERN = re.compile(r"^#([0-9a-fA-F]{6}|[0-9a-fA-F]{12})$")
 
 
-def parse_color(value: str) -> tuple[int, int, int] | None:
+def parse_color(value: str) -> Optional[tuple[int, int, int]]:
     if match := _RGB_PATTERN.match(value):
         red, green, blue = match.groups()
         return (

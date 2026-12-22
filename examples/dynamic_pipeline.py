@@ -1,47 +1,23 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-# Dynamic widget composition example
-#
-# Why:
-#   A sequential workflow may need one stable footer row for operations whose
-#   presentation changes over time.
-#
-# What:
-#   Replaces the widget inside a Slot while keeping the surrounding Group and
-#   Footer unchanged.
-#
-# How:
-#   Run `python examples/dynamic_pipeline.py`. Pass `--style` as in the other
-#   examples to select a terminal style explicitly.
+"""Replace widgets within one stable slot during a sequential pipeline."""
 
 import time
 
 from ansi_footer import (
-    DarkStyle,
     Footer,
     Group,
-    LightStyle,
     Progress,
     Slot,
     Status,
-    has_dark_background,
 )
 
-from _style_argument import explicit_style_from_name, parse_style_argument
+from _style_argument import parse_style_argument
 
 
 def main() -> None:
-    style_name = parse_style_argument("Run a dynamic sequential pipeline.")
-    if style_name == "auto":
-        if has_dark_background():
-            style = DarkStyle()
-            print("Using DarkStyle.")
-        else:
-            style = LightStyle()
-            print("Using LightStyle.")
-    else:
-        style = explicit_style_from_name(style_name)
+    style = parse_style_argument("Run a dynamic sequential pipeline.")
 
     pipeline = Group("Pipeline")
     operation = pipeline.add(Slot())

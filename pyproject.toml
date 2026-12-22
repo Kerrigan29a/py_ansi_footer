@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -9,16 +9,20 @@ description = "ANSI terminal status bars and progress widgets for Python"
 readme = "README.md"
 authors = [{ name = "Javier Escalada Gómez", email = "kerrigan29a@gmail.com" }]
 license = "BSD-3-Clause-Clear"
-license-files = ["LICEN[CS]E.*"]
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.9"
 dependencies = [
     "wcwidth>=0.8.2,<1",
 ]
@@ -28,8 +32,8 @@ dev = [
     "build",
     "mypy",
     "ruff",
-    "twine>=7",
-    "ty",
+    "twine>=6.2",
+    "ty>=1",
 ]
 
 [project.urls]
@@ -48,45 +52,43 @@ exclude = [
     "/AGENTS.md",
 ]
 
+# Twine 6.2 on Python 3.9 can validate both artifacts with Core Metadata 2.4.
+[tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
+
 [tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
 packages = ["src/ansi_footer"]
 
 [tool.ruff]
-target-version = "py312"
-line-length = 88
-preview = false
+target-version = "py39"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
-line-ending = "auto"
+select = ["E4", "E7", "E9", "F", "FA102"]
 
 [tool.ty.environment]
-python-version = "3.12"
+python-version = "3.9"
 root = ["."]
 
 [tool.ty.src]
-include = ["src/ansi_footer", "tests"]
+include = ["src/ansi_footer", "tests", "examples", "scripts"]
 
 [tool.ty.analysis]
 respect-type-ignore-comments = false
 
 [tool.ty.rules]
-ignore-comment-unknown-rule = "error"
+unknown-rule-in-ignore-comment = "error"
 unused-ignore-comment = "error"
 unused-type-ignore-comment = "error"
 redundant-cast = "error"
-unused-awaitable = "error"
+unused-coroutine = "error"
 
 possibly-missing-attribute = "warn"
 possibly-missing-import = "warn"
 possibly-unresolved-reference = "warn"
 
 [tool.mypy]
-python_version = "3.12"
+# Check the running interpreter in each CI job, including Python 3.9.
 files = ["src/ansi_footer"]
 mypy_path = "src"
 pretty = true

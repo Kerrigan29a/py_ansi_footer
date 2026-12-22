@@ -1,29 +1,20 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from collections.abc import Callable
 from math import ceil, isfinite
 from time import monotonic
-
-
-Clock = Callable[[], float]
+from typing import Optional
 
 
 class ElapsedTimer:
-    def __init__(
-        self,
-        *,
-        show_elapsed: bool = True,
-        clock: Clock | None = None,
-    ) -> None:
+    def __init__(self, *, show_elapsed: bool) -> None:
         self._show_elapsed = show_elapsed
-        self._clock = monotonic if clock is None else clock
-        self._started_at = self._clock()
-        self._finished_at: float | None = None
+        self._started_at = monotonic()
+        self._finished_at: Optional[float] = None
 
     def stop(self) -> None:
         if self._finished_at is None:
-            self._finished_at = self._clock()
+            self._finished_at = monotonic()
 
     def text(self) -> str:
         return self.text_for(self.elapsed_seconds())
@@ -34,7 +25,7 @@ class ElapsedTimer:
         return format_elapsed(int(max(0, seconds)))
 
     def elapsed_seconds(self) -> float:
-        ended_at = self._finished_at if self._finished_at is not None else self._clock()
+        ended_at = self._finished_at if self._finished_at is not None else monotonic()
         return max(0, ended_at - self._started_at)
 
 
@@ -48,7 +39,7 @@ def format_elapsed(seconds: int) -> str:
     return f"{days}d {elapsed}"
 
 
-def format_eta(seconds: float | None) -> str:
+def format_eta(seconds: Optional[float]) -> str:
     if seconds is None or seconds < 0 or not isfinite(seconds):
         return "--:--:--"
     return format_elapsed(ceil(seconds))

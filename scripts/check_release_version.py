@@ -1,24 +1,6 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-# Release version check
-#
-# Why:
-#   Release tags must match the source package version before GitHub builds and
-#   publishes release artifacts.
-#
-# What:
-#   Validates a `vMAJOR.MINOR.PATCH` tag against `ansi_footer.__version__` and,
-#   optionally, the installed distribution metadata.
-#
-# How:
-#   Run this script from the project root before tagging a release, or let the
-#   GitHub release workflow run it automatically.
-#
-# Usage:
-#   python scripts/check_release_version.py vX.Y.Z --check-installed
-#
-
 """Validate that a release tag matches the package version."""
 
 import argparse
@@ -28,6 +10,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Optional
 
 TAG_PATTERN = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)$")
 VERSION_FILE = Path("src/ansi_footer/__init__.py")
@@ -123,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     """Run the release version check."""
     parser = build_parser()
     args = parser.parse_args(argv)

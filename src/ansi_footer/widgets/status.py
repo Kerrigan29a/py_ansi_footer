@@ -1,16 +1,15 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from threading import RLock
+from typing import Optional
 
 from ansi_footer.segment import Segment, cell_width, content_segment
 from ansi_footer.style import Style
-from ansi_footer.widgets._elapsed import ElapsedTimer
-from ansi_footer.widgets._state import Stateful, StatusState
+from ansi_footer.widgets._state import StatefulWidget
 from ansi_footer.widgets.text import fit_segments_with_suffix
 
 
-class Status:
+class Status(StatefulWidget):
     """Stateful live text widget.
 
     `text` can be a plain value or a `Segment`. Use `Segment` to attach SGR
@@ -28,43 +27,22 @@ class Status:
         show_elapsed: bool = True,
     ) -> None:
         self._content = content_segment(text)
-        self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
-        self._lock = RLock()
-        self._state = Stateful(show_marker=show_marker)
-
-    @property
-    def state(self) -> StatusState:
-        with self._lock:
-            return self._state.state
+        super().__init__(show_marker=show_marker, show_elapsed=show_elapsed)
 
     def update(self, text: object, /) -> None:
         with self._lock:
-            self._state.require_running()
+            self._require_running()
+            # A user-defined __str__ can finish this widget reentrantly.
             content = content_segment(text)
-            self._state.require_running()
+            self._require_running()
             self._content = content
-
-    def finish_as_success(self) -> None:
-        with self._lock:
-            self._state.finish_as_success()
-            self._elapsed.stop()
-
-    def finish_as_failure(self) -> None:
-        with self._lock:
-            self._state.finish_as_failure()
-            self._elapsed.stop()
-
-    def finish_as_interrupted(self) -> None:
-        with self._lock:
-            self._state.finish_as_interrupted()
-            self._elapsed.stop()
 
     def view(
         self,
         columns: int,
         style: Style,
         *,
-        animation_step: int | None = None,
+        animation_step: Optional[int] = None,
     ) -> list[str]:
         return self._view_with_suffix(
             columns,
@@ -79,14 +57,11 @@ class Status:
         suffix: list[Segment],
         style: Style,
         *,
-        animation_step: int | None = None,
+        animation_step: Optional[int] = None,
     ) -> list[str]:
         with self._lock:
             content_segment = self._content
-            marker = self._state.marker_segment(
-                style,
-                animation_step=animation_step,
-            )
+            marker = self._marker_segment(style, animation_step)
             elapsed = self._elapsed.text()
         content: list[Segment] = []
         if marker is not None:

@@ -6,28 +6,17 @@ import time
 from collections.abc import Callable
 
 from ansi_footer import (
-    DarkStyle,
     Footer,
     GroupAll,
     GroupEtaMode,
-    LightStyle,
     Progress,
-    has_dark_background,
 )
 
-from _style_argument import explicit_style_from_name, parse_style_argument
+from _style_argument import parse_style_argument
 
-################################################################################
-# region Types
-###
 
 OnProgress = Callable[[], None]
 TaskRun = Callable[[], bool]
-
-# endregion
-################################################################################
-# region Task
-###
 
 
 def task_with_limit(name: str, total: int, on_progress: OnProgress) -> bool:
@@ -44,12 +33,6 @@ def task_with_limit(name: str, total: int, on_progress: OnProgress) -> bool:
 
     print(f"{name} finished successfully")
     return True
-
-
-# endregion
-################################################################################
-# region Main
-###
 
 
 def _make_task(
@@ -117,17 +100,7 @@ def _run_until_failure(
 
 
 def main() -> None:
-
-    style_name = parse_style_argument("Run sequential progress tasks.")
-    if style_name == "auto":
-        if has_dark_background():
-            style = DarkStyle()
-            print("Using DarkStyle.")
-        else:
-            style = LightStyle()
-            print("Using LightStyle.")
-    else:
-        style = explicit_style_from_name(style_name)
+    style = parse_style_argument("Run sequential progress tasks.")
 
     group = GroupAll("Starting", eta_mode=GroupEtaMode.NONE)
 
@@ -155,9 +128,6 @@ def main() -> None:
         footer.set_title("0 tasks remaining")
         footer.render()
 
-
-# endregion
-################################################################################
 
 if __name__ == "__main__":
     main()

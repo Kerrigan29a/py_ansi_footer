@@ -1,23 +1,6 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-# Distribution verification
-#
-# Why:
-#   A release must publish exactly the wheel and source distribution that were
-#   checked and installed successfully.
-#
-# What:
-#   Builds into an empty `dist`, rejects missing or additional artifacts, runs
-#   Twine checks, and smoke-tests both package forms in isolated environments.
-#
-# How:
-#   Install the development dependencies, ensure `dist` is absent or empty, and
-#   run this script with the project environment's Python interpreter.
-#
-# Usage:
-#   python scripts/verify_distributions.py
-
 """Build and verify the complete release artifact set."""
 
 import os
@@ -29,11 +12,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST_DIR = ROOT / "dist"
 SMOKE_TEST = """\
+from importlib.metadata import metadata
 from importlib.resources import files
-from ansi_footer import Footer
+from io import StringIO
+from typing import get_type_hints
 
-assert callable(Footer)
+from ansi_footer import ASCIIStyle, Footer, Progress, Style
+
+assert get_type_hints(Footer.__init__)["style"] is Style
+assert "LICENSE" in metadata("ansi-footer").get_all("License-File", [])
 assert files("ansi_footer").joinpath("py.typed").is_file()
+with Footer(stream=StringIO()) as footer:
+    progress = footer.add(Progress(total=2, show_elapsed=False, show_eta=False))
+    progress.advance()
+    assert progress.view(8, ASCIIStyle()) == ["##.. 1/2"]
 """
 
 

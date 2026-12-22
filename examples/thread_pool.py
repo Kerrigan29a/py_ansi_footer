@@ -9,20 +9,13 @@ from enum import Enum, auto
 from threading import Event, Lock
 
 from ansi_footer import (
-    DarkStyle,
     Footer,
     GroupAll,
     GroupEtaMode,
-    LightStyle,
     Progress,
-    has_dark_background,
 )
 
-from _style_argument import explicit_style_from_name, parse_style_argument
-
-################################################################################
-# region Types
-###
+from _style_argument import parse_style_argument
 
 
 class TaskOutcome(Enum):
@@ -34,11 +27,6 @@ class TaskOutcome(Enum):
 OnProgress = Callable[[], None]
 Log = Callable[[str], None]
 TaskRun = Callable[[], TaskOutcome]
-
-# endregion
-################################################################################
-# region Task
-###
 
 
 def task_with_limit(
@@ -63,12 +51,6 @@ def task_with_limit(
     return TaskOutcome.SUCCESS
 
 
-# endregion
-################################################################################
-# region Main
-###
-
-
 def _make_task(
     name: str,
     total: int,
@@ -77,15 +59,12 @@ def _make_task(
 ) -> tuple[TaskRun, Progress]:
     progress = Progress(label=name, total=total, unit="steps")
 
-    def on_progress() -> None:
-        progress.advance()
-
     def log(message: str) -> None:
         with output_lock:
             print(message)
 
     def task() -> TaskOutcome:
-        return task_with_limit(name, total, stop_event, on_progress, log)
+        return task_with_limit(name, total, stop_event, progress.advance, log)
 
     return task, progress
 
@@ -157,16 +136,7 @@ def _run_until_failure(
 
 
 def main() -> None:
-    style_name = parse_style_argument("Run parallel progress tasks.")
-    if style_name == "auto":
-        if has_dark_background():
-            style = DarkStyle()
-            print("Using DarkStyle.")
-        else:
-            style = LightStyle()
-            print("Using LightStyle.")
-    else:
-        style = explicit_style_from_name(style_name)
+    style = parse_style_argument("Run parallel progress tasks.")
 
     group = GroupAll("Starting", eta_mode=GroupEtaMode.PARALLEL)
 
@@ -192,9 +162,6 @@ def main() -> None:
             output_lock=output_lock,
         )
 
-
-# endregion
-################################################################################
 
 if __name__ == "__main__":
     main()

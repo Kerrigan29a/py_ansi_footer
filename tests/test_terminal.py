@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+from __future__ import annotations
+
 import os
 import sys
 import threading
@@ -529,7 +531,7 @@ class TerminalTests(TestCase):
 
         self.assertIs(caught.exception, interrupt)
         self.assertEqual(
-            caught.exception.__notes__,
+            getattr(caught.exception, "__notes__"),
             [
                 "Terminal input-mode restoration also failed: "
                 "terminal input-mode restoration failed: restore failed"

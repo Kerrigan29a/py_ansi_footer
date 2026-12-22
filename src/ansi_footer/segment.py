@@ -4,12 +4,13 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import Literal, Self
+from typing import Literal, TypeVar
 
 import wcwidth
 
 from ansi_footer.ansi import reset_format
 
+_SegmentT = TypeVar("_SegmentT", bound="Segment")
 _CONTROL_CODES: Literal["parse"] = "parse"
 _TAB_SIZE = 8
 _AMBIGUOUS_WIDTH = 1
@@ -42,9 +43,7 @@ class Segment:
         _require_sgr_wrapper(self.suffix, name="Segment.suffix")
 
     def render(self) -> str:
-        if not self.prefix and not self.suffix:
-            return self.text
-        return contain_sgr(f"{self.prefix}{self.text}{self.suffix}")
+        return self.repeat(1)
 
     def repeat(self, count: int) -> str:
         if count <= 0:
@@ -54,7 +53,7 @@ class Segment:
             return text
         return contain_sgr(f"{self.prefix}{text}{self.suffix}")
 
-    def with_format(self, prefix: str = "", suffix: str = "") -> Self:
+    def with_format(self: _SegmentT, prefix: str = "", suffix: str = "") -> _SegmentT:
         return replace(self, prefix=prefix, suffix=suffix)
 
 
@@ -107,7 +106,7 @@ def fit_text(text: str, columns: int, *, ellipsis: Segment) -> str:
     if cell_width(text) <= columns:
         return text
 
-    rendered_ellipsis = contain_sgr(ellipsis.render())
+    rendered_ellipsis = ellipsis.render()
     ellipsis_width = cell_width(rendered_ellipsis)
     if ellipsis_width >= columns:
         return clip_text(rendered_ellipsis, columns)

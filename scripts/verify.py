@@ -1,24 +1,7 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-# Public source verification
-#
-# Why:
-#   CI, CD, and local development must use one executable definition of the
-#   repository's source validation policy.
-#
-# What:
-#   Runs formatting, linting, type checks, unit tests, and the maintained
-#   examples in a fixed fail-fast sequence.
-#
-# How:
-#   Install the development dependencies, then run this script from any working
-#   directory with the project environment's Python interpreter.
-#
-# Usage:
-#   python scripts/verify.py
-
-"""Run the public source verification contract."""
+"""Check formatting, types, unit tests and runnable examples in order."""
 
 import subprocess
 import sys
@@ -37,27 +20,15 @@ EXAMPLES = (
 def main() -> int:
     python = sys.executable
     checks = (
-        (
-            "ruff format --check",
-            [python, "-m", "ruff", "format", "--check", *TARGETS],
-            ROOT,
-        ),
-        (
-            "ruff check",
-            [python, "-m", "ruff", "check", *TARGETS],
-            ROOT,
-        ),
-        ("ty", [python, "-m", "ty", "check"], ROOT),
-        ("mypy", [python, "-m", "mypy"], ROOT),
-        (
-            "unittest",
-            [python, "-m", "unittest", "discover", "-s", "tests"],
-            ROOT,
-        ),
+        ("ruff", "format", "--check", *TARGETS),
+        ("ruff", "check", *TARGETS),
+        ("ty", "check"),
+        ("mypy",),
+        ("unittest", "discover", "-s", "tests"),
     )
 
-    for label, command, cwd in checks:
-        if status := run_check(label, command, cwd):
+    for args in checks:
+        if status := run_check(" ".join(args), [python, "-m", *args], ROOT):
             return status
 
     with tempfile.TemporaryDirectory(prefix="ansi-footer-examples-") as tmp:

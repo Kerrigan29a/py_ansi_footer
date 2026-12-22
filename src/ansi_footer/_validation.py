@@ -18,5 +18,5 @@ def require_positive_int(value: object, name: str) -> int:
 def require_non_negative_int(value: object, name: str) -> int:
     value = require_int(value, name)
     if value < 0:
-        raise ValueError(f"{name} must be non-negative")
+        raise ValueError(f"{name} must be greater than or equal to 0")
     return value

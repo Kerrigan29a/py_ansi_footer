@@ -26,13 +26,14 @@ the whole terminal.
 
 ## Requirements
 
-`ansi-footer` requires Python 3.12 or newer.
+`ansi-footer` requires Python 3.9 or newer.
 
 The package uses `wcwidth` to measure Unicode terminal cells, parse ANSI
 formatting sequences, and clip text without splitting grapheme clusters.
 
-The CI/CD workflows test Python 3.12 through 3.14, including the free-threaded
-3.14 build.
+The CI/CD workflows test Python 3.9 through 3.15, including the free-threaded
+builds of 3.14 and 3.15. Releases use the distributions built on standard
+Python 3.15 after all jobs pass.
 
 ## Quick Start
 
@@ -327,8 +328,8 @@ or modify children. It can instead use `finish_as_all_success()` or
 
 Group policy ignores stateless children such as `Text`. A child participates
 when its `state` attribute is a `StatusState`. While a group is running, a
-still-running stateful child with callable
-`eta_seconds() -> float | None` also participates in group ETA.
+still-running stateful child with a callable `eta_seconds()` method can
+contribute a number of seconds or return `None` if its estimate is unknown.
 
 Groups assign tree prefixes after filtering children that return no lines.
 Zero-line children do not leave empty branches or change which visible child
@@ -471,10 +472,11 @@ is unknown. Before a later `set_title()` starts a fresh save/update cycle,
 or update is emitted and the same obligation remains pending for the next call.
 If an exception is already active and title restoration or context-manager
 cleanup raises `PresentationError`, the active exception remains primary and
-receives an exception note describing the cleanup failure. Its existing cause
-and context remain unchanged. Other cleanup failures retain normal Python
-precedence, so `KeyboardInterrupt`, `SystemExit`, and programming errors are not
-suppressed.
+receives an exception note describing the cleanup failure. On Python 3.9 and
+3.10, the note is available in `error.__notes__`. Python 3.11 and later also
+show it in tracebacks. The existing cause and context remain unchanged.
+Other cleanup failures retain normal Python precedence, so `KeyboardInterrupt`,
+`SystemExit`, and programming errors are not suppressed.
 
 ## Threading And Output
 
@@ -796,6 +798,8 @@ python -m pip install -e ".[dev]"
 
 Runtime dependencies live in `project.dependencies`. Development tools live in
 the `dev` optional dependency group in [pyproject.toml](pyproject.toml).
+Ruff and ty target Python 3.9. Mypy checks the active interpreter, so each
+CI job checks the types available on its own Python version.
 
 Run checks:
 
@@ -813,6 +817,7 @@ python -m ruff check --fix src tests examples scripts
 Run examples from the editable install:
 
 ```console
+python examples/dynamic_pipeline.py --style ascii
 python examples/simple.py --style ascii
 python examples/thread_pool.py --style ascii
 ```
