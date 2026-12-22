@@ -1,859 +1,486 @@
 # ansi-footer
 
-`ansi-footer` provides ANSI terminal footers for Python programs that still use
-ordinary `print()` output.
+`ansi-footer` keeps status lines and progress bars at the bottom of an
+interactive terminal. Ordinary `print()` output scrolls above them. Redirect
+the stream to a file or pipe and the footer stays silent.
 
-The library is deliberately small. It is not a curses-style UI framework. A
-`Footer` reserves a live area at the bottom of the terminal, widgets render into
-that area, and normal output scrolls above it.
+## Installation
 
-Use it when a script or CLI needs visible progress without taking ownership of
-the whole terminal.
+Use Python 3.9 or newer. Install a published release from PyPI with pip.
 
-## Features
+```console
+python -m pip install ansi-footer
+```
 
-- Bottom live region managed with ANSI escape sequences.
-- Ordinary `print()` output continues above the live region.
-- Footer height is calculated from widget output.
-- Widgets receive the current terminal width during rendering.
-- Non-TTY output stays silent, so redirected stdout is not polluted with ANSI.
-- Windows support uses public Win32 console APIs to enable virtual terminal
-  processing when possible.
-- Built-in widgets cover text, stateful status, determinate progress, and nested
-  groups.
-- Styles centralize status markers, progress cells, group tree prefixes, ETA
-  decoration, ellipsis, colors, and text formatting.
+To install from source, run this command in the checkout or unpacked source
+directory.
 
-## Requirements
+```console
+python -m pip install .
+```
 
-`ansi-footer` requires Python 3.9 or newer.
+The Python import is `ansi_footer`. Its only runtime dependency is `wcwidth`,
+which measures and clips text in terminal cells.
 
-The package uses `wcwidth` to measure Unicode terminal cells, parse ANSI
-formatting sequences, and clip text without splitting grapheme clusters.
-
-The CI/CD workflows test Python 3.9 through 3.15, including the free-threaded
-builds of 3.14 and 3.15. Releases use the distributions built on standard
-Python 3.15 after all jobs pass.
-
-## Quick Start
+## Quick start
 
 ```python
-from ansi_footer import ASCIIStyle, Footer, Progress, Text
+import time
 
-with Footer(clear_on_exit=False, style=ASCIIStyle()) as footer:
-    status = footer.add(Text("Starting"))
-    progress = footer.add(Progress(label="Download", total=100))
+from ansi_footer import Footer, Progress
 
-    for value in range(1, 101):
-        status.update(f"Downloaded {value} bytes")
-        progress.update(value)
-        footer.set_title(f"Downloading {value}%")
+with Footer(clear_on_exit=False) as footer:
+    progress = footer.add(Progress(label="Downloading", total=100))
+    for _ in range(progress.total):
+        time.sleep(0.03)
+        progress.advance()
         footer.render()
-
-        print(f"Normal output: {value}")
-
     progress.finish_as_success()
 ```
 
-Runnable examples:
+`add()` returns the widget you passed in. Update it directly and call
+`render()` whenever you want a new frame. The default `clear_on_exit=True`
+removes the live area on exit. With `False`, the footer also prints a final
+snapshot, including the success marker in this example. Closing the footer
+leaves widget states unchanged.
 
-- [examples/dynamic_pipeline.py](examples/dynamic_pipeline.py): sequentially
-  replaces the widget in one stable footer position.
-- [examples/simple.py](examples/simple.py): sequential task simulation.
-- [examples/thread_pool.py](examples/thread_pool.py): worker tasks update their
-  own progress bars while the main thread renders.
+The source distribution includes three demos. After installation, run them
+from the source directory in an interactive terminal.
 
-## Mental Model
-
-`Footer` owns terminal effects:
-
-- cursor movement;
-- line clearing;
-- scroll-region setup;
-- terminal title updates;
-- stream capability checks;
-- style distribution.
-
-Widgets own data and state. A widget implements
-`view(columns, style, *, animation_step=None)` and returns zero or more strings
-for the footer to draw. `Footer` supplies one unbounded animation step for the
-complete render; container widgets must forward it to their children. Each
-animated widget maps the step to its own frame sequence. Widget rendering can
-be tested without a real terminal because the terminal boundary stays in
-`Footer`.
-
-Custom widgets written for the earlier two-argument protocol must accept the
-new optional keyword. A widget that delegates rendering should forward it:
-
-```python
-def view(self, columns, style, *, animation_step=None):
-    return self.child.view(
-        columns,
-        style,
-        animation_step=animation_step,
-    )
+```console
+python examples/simple.py
+python examples/dynamic_pipeline.py
+python examples/thread_pool.py --style ascii
 ```
 
-`Footer.finish()` only closes the terminal representation. It clears the live
-area, or writes the current widget output as normal terminal output when
-`clear_on_exit=False`. It does not change widget state.
-
-Update widgets directly. This keeps application work independent from terminal
-rendering and lets worker threads update their own widgets while a coordinator
-thread calls `Footer.render()`.
+The demos accept `auto`, `default`, `ascii`, `dark` or `light` for `--style`.
+Only `auto`, the default for the demos, queries the terminal background.
 
 ## Public API
 
-The root package is the preferred import surface:
+Import the following names from `ansi_footer`.
 
-```python
-from ansi_footer import (
-    Footer,
-    Group,
-    GroupAll,
-    GroupAny,
-    PresentationError,
-    Progress,
-    Slot,
-    Status,
-    Text,
-)
-from ansi_footer import ASCIIStyle, DarkStyle, LightStyle, Segment
-```
-
-`ansi_footer.widgets` only reexports widget classes and widget state or policy
-types. It does not reexport styling primitives.
-
-### Best-Effort Presentation
-
-`PresentationError` identifies environmental terminal failures. An application
-that treats progress as optional can catch it, disable further presentation,
-and continue its primary work. Use an explicit Footer lifecycle so cleanup
-failure can be handled independently:
-
-```python
-footer = Footer()
-presentation_enabled = True
-
-try:
-    for item in items:
-        process(item)
-        progress.advance()
-
-        if presentation_enabled:
-            try:
-                footer.render()
-            except PresentationError:
-                presentation_enabled = False
-finally:
-    try:
-        footer.finish()
-    except PresentationError:
-        pass
-```
-
-Keep widget updates outside this handler. Invalid progress, finished-widget
-updates, invalid arguments, and finished-footer operations remain
-`ValueError` or `RuntimeError` because they indicate programming-contract
-violations.
-
-The caller-owned `presentation_enabled` flag records whether presentation
-should still be attempted after a failure. It is deliberately different from
-`Footer.supports_live_rendering`, which is the immutable capability detected
-when the Footer was constructed.
-
-`PresentationError` derives directly from `Exception`, not `OSError`. Code
-written for earlier releases that catches footer-originated `OSError` should
-catch `PresentationError` instead. The original `OSError`, `ValueError`, or
-platform exception remains available as `error.__cause__`.
+| Purpose | Names |
+| --- | --- |
+| Display and terminal | `Footer`, `PresentationError`, `has_dark_background` |
+| Content | `Text`, `Status`, `StatusState`, `Progress`, `Segment` |
+| Composition | `Slot`, `Group`, `GroupAll`, `GroupAny`, `GroupEtaMode` |
+| Styles | `Style`, `DEFAULT_STYLE`, `ASCIIStyle`, `DarkStyle`, `LightStyle` |
+| Style components | `StatusStyle`, `ProgressStyle`, `TreeStyle`, `EtaStyle` |
 
 ## Widgets
 
-### Text
+### Text and status
 
-`Text` is the simplest widget. It shows live text and has no terminal state.
-
-```python
-status = footer.add(Text("Starting"))
-status.update("Working")
-```
-
-`Text` keeps its elapsed timer running while it exists unless
-`show_elapsed=False` is passed.
-
-### Status
-
-`Status` is stateful text. While running, it shows the running marker from the
-footer style. It can finish in one of three terminal states:
+Use `Text` for a message that can change freely. Use `Status` for a task with
+an outcome. Both accept plain values or a formatted `Segment`.
 
 ```python
-status.finish_as_success()
-status.finish_as_failure()
-status.finish_as_interrupted()
+from ansi_footer import Footer, Status, Text
+
+with Footer(clear_on_exit=False) as footer:
+    message = footer.add(Text("Starting", show_elapsed=False))
+    connection = footer.add(Status("Connection"))
+    footer.render()
+    connection.finish_as_success()
+    message.update("Ready")
 ```
 
-The first finish call closes the widget. Later updates or finish calls raise
-`RuntimeError` instead of being ignored.
+A `Status` starts in `StatusState.RUNNING`. Choose exactly one of
+`finish_as_success()`, `finish_as_failure()` or `finish_as_interrupted()`.
+Finishing freezes elapsed time. Later updates and repeated finish calls
+raise `RuntimeError`. A `Text` has no finish operation.
 
-Pass `show_marker=False` to hide the complete marker region. The widget keeps
-its state and elapsed time, and no blank marker cell or separator is reserved.
-The same option applies to `Progress`, `Group`, `GroupAll`, and `GroupAny`.
-For a group, it affects only the group status line; every child keeps its own
-marker policy.
-
-```python
-status = footer.add(Status("Connecting", show_marker=False))
-```
-
-`Text` and `Status` are independent widget types. `Status` does not subclass
-`Text` because their update lifecycle differs.
+Pass `show_elapsed=False` to hide the timer. On a status, progress bar or
+group header, `show_marker=False` hides the marker and its separator.
+Each child controls its own display.
 
 ### Progress
 
-`Progress` represents work with a known total.
+Use `Progress` when you know the total. `update()` sets the absolute count
+and `advance()` adds to it. You can also inspect a row without a terminal.
 
 ```python
-progress = footer.add(Progress(label="Download", total=100, unit="bytes"))
-progress.update(25)
-progress.advance()
-progress.finish_as_success()
+from ansi_footer import ASCIIStyle, Progress
+
+bar = Progress(total=10, show_elapsed=False, show_eta=False)
+bar.update(4)
+bar.advance()
+assert bar.view(16, ASCIIStyle()) == ["#####.....  5/10"]
+bar.advance(5)
+bar.finish_as_success()
 ```
 
-Rules:
+- `total` must be positive. `current` defaults to zero and must stay between
+  zero and `total`, inclusive.
+- `advance(amount=1)` accepts zero or a positive increment within that range.
+- Counts must be plain integers. Invalid types, including booleans, raise
+  `TypeError`. Out-of-range values raise `ValueError`.
+- Reaching the total leaves the task running. Finishing records an outcome
+  and preserves the current count, even after a partial transfer.
 
-- `total` must be positive.
-- `Progress.update(current)` requires `0 <= current <= total`.
-- `Progress.advance(amount)` requires a non-negative amount that does not move
-  `current` beyond `total`.
-- Out-of-range values raise `ValueError`; they are not clamped.
-- `finish_as_success()` marks success but does not change `current`.
-- `show_marker=True` by default.
-- `show_percent=False` by default.
-- `show_eta=True` by default.
-- `show_elapsed=True` by default.
+Progress bars in the same footer or group start and end in the same
+columns. Labels are left-aligned and can carry a status marker. The widest
+total sets the space for the counts. Optional units, percentages and
+timers share columns too. Each nested group lays out its own bars.
 
-Progress output always shows `current/total`. The `current` value is padded to
-the width of `total`, so ratios stay aligned. `unit` is rendered after the
-ratio. If `show_percent=True`, the percentage only renders `100%` when
-`current == total`.
+```text
+├ ✓ Index   ━━━━━━━━━━━━━━━━ 20/20 00:00:01
+├ ⠙ Images  ━━━━━━━╸──────── 20/45 00:00:01 (℮ 00:00:02)
+╰ ⠙ Archive ━━━━╸─────────── 20/70 00:00:01 (℮ 00:00:03)
+```
 
-ETA uses elapsed monotonic time, current progress, and remaining work. Unknown
-ETA renders as `--:--:--`. Known ETA uses one-second granularity and the same
-format as elapsed time: `HH:MM:SS` or `Nd HH:MM:SS`. The ETA block is controlled
-by `EtaStyle` and renders in parentheses by default, for example
-`(℮ 00:00:08)`.
+Set `show_percent=True` to include a percentage. It reaches 100% only at
+the total. On narrow terminals the label and unit can be shortened.
+The ratio, percentage and time values appear in full or are omitted.
 
-Finishing a `Progress` stops its elapsed timer but does not change `current`.
-Its terminal ETA therefore remains stable as the last estimate derived from its
-terminal progress and elapsed time. A conventional success at `current ==
-total` has ETA zero. An early success, failure, or interruption may retain a
-nonzero ETA, which preserves useful context for later analysis.
+Elapsed time starts at construction, so create the bar when work begins.
+The remaining-time estimate uses elapsed monotonic time and the current
+count. An unknown ETA appears as `--:--:--`. A known ETA rounds up to whole
+seconds. The ETA follows elapsed time at the right edge. When space is
+tight, the ETA disappears first.
 
-### Slot
+At the total, `eta_seconds()` returns zero until the bar finishes. After
+any outcome it returns `None`. The ETA disappears while the bar and elapsed
+time stay in place. Passing `show_eta=False` hides the estimate on this
+row while allowing a parent group to query it.
 
-`Slot` keeps one stable visual position while its widget changes:
+### Slots
+
+A `Slot` holds a place in a list of widgets. Use it when successive stages
+should appear in the same position.
 
 ```python
 from ansi_footer import Footer, Progress, Slot, Status
 
 with Footer() as footer:
-    operation = footer.add(Slot())
-
-    scan = operation.set(Status("Scanning"))
+    stage = footer.add(Slot())
+    scan = stage.set(Status("Scanning"))
     footer.render()
     scan.finish_as_success()
 
-    copy = operation.set(Progress(label="Copying", total=10))
-    copy.advance()
-    footer.render()
-
-    operation.clear()
+    copy = stage.set(Progress(label="Copying", total=3))
+    for _ in range(copy.total):
+        copy.advance()
+        footer.render()
+    copy.finish_as_success()
+    stage.clear()
     footer.render()
 ```
 
-`Slot()` starts empty, so its `view()` returns no lines. `set(widget)` publishes
-the widget and returns that exact object. `clear()` is idempotent. The
-application keeps the returned object and remains responsible for updating and
-finishing it.
+An empty slot returns no rows. `set()` returns the new widget. Replacing or
+clearing the slot leaves the displaced widget and its work under application
+control. Calling `clear()` on an empty slot is safe. Keep the widget tree
+acyclic. A slot rejects direct assignment to itself.
 
-`Slot` only delegates visual rendering. It does not expose or forward child
-state, ETA, elapsed time, or lifecycle operations. A stateful widget inside a
-slot therefore does not participate in a parent group's aggregate policy.
+### Groups
 
-Slot membership is thread-safe. A render snapshots the current widget and calls
-its `view()` without holding the slot lock. Consequently, `set()` or `clear()`
-can complete while an older render is still running, and that render may finish
-with the previous widget. Publishing membership does not wait for prior renders
-to become quiescent.
+Choose a group according to how you determine the outcome.
 
-A slot cannot contain itself directly. Indirect cycles between slots or other
-composite widgets are unsupported.
-
-### Group
-
-`Group` visually nests widgets under a stateful status line:
+| Widget | Success rule | How to finish |
+| --- | --- | --- |
+| `Group` | The application decides. | `finish_as_success()`, `finish_as_failure()` or `finish_as_interrupted()` |
+| `GroupAll` | Every participant succeeds. | `finish()` |
+| `GroupAny` | At least one participant succeeds. | `finish()` |
 
 ```python
-from ansi_footer import Footer, Group, Progress
+from ansi_footer import Footer, GroupAll, Status
 
 with Footer(clear_on_exit=False) as footer:
-    group = footer.add(Group("Running tasks", show_marker=False))
-    task1 = group.add(Progress(label="task1", total=10))
-    task2 = group.add(Progress(label="task2", total=20))
-
-    task1.advance()
-    task2.advance(2)
-    footer.render()
+    checks = footer.add(GroupAll("Checks"))
+    for name in ("Sources", "Dependencies"):
+        check = checks.add(Status(name))
+        footer.render()
+        check.finish_as_success()
+    checks.finish()
 ```
 
-Only the group header hides its marker here. Both progress children retain the
-default `show_marker=True` policy.
+`GroupAll` and `GroupAny` count children whose `state` is a `StatusState`.
+A child can participate even if it renders no rows. Nested groups contribute
+their own state. A slot contributes only its current occupant. Empty slots
+and stateless children such as `Text` are ignored.
 
-`Group` is visual structure, not task orchestration. The application remains
-responsible for starting, stopping, cancelling, and joining tasks.
+Calling `finish()` with no participants or with any participant still running
+raises `RuntimeError` and leaves the group open. This also applies after one
+child of a `GroupAny` succeeds. The application decides whether to cancel
+other jobs and mark them interrupted. If the success rule fails, failure
+takes precedence over interruption.
 
-Use:
+A manual `Group` can finish independently of its children. Use it when a
+pipeline's result depends on earlier stages that have left a slot.
+Replacing a slot after a group finishes leaves its outcome unchanged.
 
-- `Group` when the application chooses the aggregate finish policy at the call
-  site.
-- `GroupAll` when the group succeeds only if every stateful child succeeds.
-- `GroupAny` when parallel alternatives race and the group succeeds if any
-  stateful child succeeds.
+### Parallel estimates
 
-Plain `Group` can finish explicitly with `finish_as_success()`,
-`finish_as_failure()`, or `finish_as_interrupted()`. These methods do not inspect
-or modify children. It can instead use `finish_as_all_success()` or
-`finish_as_any_success()` to derive its result from finished stateful children.
-`GroupAll.finish()` and `GroupAny.finish()` apply their fixed policy.
+Both aggregate groups default to `GroupEtaMode.NONE`. For parallel work,
+pass `eta_mode=GroupEtaMode.PARALLEL` as in `examples/thread_pool.py`.
+`GroupAll` takes the longest known remaining time among running participants.
+`GroupAny` takes the shortest. If none of the running participants has an
+estimate, the group ETA is unknown. Once all participants finish, it is
+zero until the group closes. A closed group returns `None`.
 
-Group policy ignores stateless children such as `Text`. A child participates
-when its `state` attribute is a `StatusState`. While a group is running, a
-still-running stateful child with a callable `eta_seconds()` method can
-contribute a number of seconds or return `None` if its estimate is unknown.
+## Custom widgets
 
-Groups assign tree prefixes after filtering children that return no lines.
-Zero-line children do not leave empty branches or change which visible child
-gets the final branch marker. This filtering is visual only: a direct zero-line
-stateful child still participates in group state and ETA. A stateful widget
-inside `Slot` does not, because the slot itself is stateless.
-
-Running stateful children raise `RuntimeError` during group finish because the
-result is not decided yet.
-
-`GroupAll` requires an explicit `GroupEtaMode`:
-
-- `GroupEtaMode.NONE`: aggregate ETA would be misleading.
-- `GroupEtaMode.PARALLEL`: children run together, so group ETA is the slowest
-  known ETA among still-running stateful children.
-
-`GroupAny` has no ETA mode. It only has clear semantics for parallel
-alternatives. While running, it uses the fastest known ETA among still-running
-stateful children. The application should mark losing alternatives terminal,
-usually as interrupted, before finishing the group.
-
-When a group `finish()` call succeeds, ETA-enabled groups query each terminal
-stateful child once and freeze the aggregate: `GroupAll(PARALLEL)` uses the
-maximum known ETA and `GroupAny` uses the minimum. The result remains visible as
-the last estimate available at termination; terminal state does not reset it.
-If no terminal provider returns a known ETA, the group freezes `None`, so a
-parent group can ignore the unavailable value. The finished group's own view
-renders that unavailable snapshot as fallback `0` (`00:00:00`). This is a
-display fallback, not a measured terminal estimate. `GroupEtaMode.NONE` never
-queries child ETA providers.
-
-A structural ETA provider used by an ETA-enabled group must remain callable
-after its widget becomes terminal. It must return `None` or a stable, finite,
-non-negative real number. Boolean and non-real values raise `TypeError`;
-negative and non-finite values raise `ValueError`. A provider error leaves the
-group running without publishing a final ETA snapshot.
-
-Structural `state` and `eta_seconds()` observations must not mutate child
-lifecycle state. If either observation re-enters a public operation on the same
-group while `finish()` is in progress, that operation raises `RuntimeError`.
-This includes mutation, rendering, ETA observation, and another finish call.
-The read-only `state` property remains available.
-
-## Terminal Behavior
-
-`Footer` uses ANSI scrolling margins (`DECSTBM`) to reserve bottom terminal
-rows. Microsoft documents this sequence for Windows virtual terminal output,
-including status-bar use cases:
-https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences#scrolling-margins.
-
-On Windows, `Footer` tries to enable virtual terminal processing with
-`GetConsoleMode` and `SetConsoleMode`. If the selected stream cannot support
-ANSI virtual terminal output, rendering is disabled for that stream.
-
-`Footer.render()` never queries cursor position and never reads from stdin. When
-the footer is first anchored or changes height, it advances the terminal and
-places the normal-output cursor on the last row above the footer. This keeps
-ordinary output out of the live area, but it does not preserve the exact startup
-cursor position.
-
-`Footer` observes vertical resizing only when `render()` or `clear()` is called.
-After an observed height change, it does not erase rows using the old footer's
-coordinates. A render resets the scrolling margins, moves to the current
-terminal bottom, and scrolls enough blank rows into place before drawing the new
-footer. This preserves ordinary output by moving it toward terminal history,
-but an old footer copy may remain visible there. A clear after resizing resets
-the margins without erasing the uncertain old footprint.
-
-A terminal that changes height and returns to its previous height between two
-library calls is indistinguishable from a terminal that did not resize. The
-library deliberately installs no resize listener and does not inspect terminal
-screen contents.
-
-Live rendering requires a complete positive terminal width and height. Footer
-combines explicit `COLUMNS` and `LINES` values with dimensions reported by the
-selected stream, but it does not replace missing dimensions with a guessed
-80x24 screen. If complete geometry is unavailable before the first render,
-`Footer.render()` emits nothing and does not invoke widget views.
-
-If geometry becomes unavailable after a footer was drawn, Footer abandons that
-footprint without addressing its uncertain rows. It preserves the cursor and
-resets the scrolling margins, so an old footer copy may remain as ordinary
-terminal history. A later render with complete geometry anchors a fresh footer.
-Interrupted detachment remembers whether it must restore before restarting,
-restore after a completed reset, or only retry a flush.
-
-When the stream is not a TTY, `Footer.render()`, `Footer.clear()`, and
-`Footer.set_title()` do nothing. They do not emit ANSI sequences or final footer
-output.
-
-`Footer.supports_live_rendering` exposes this live-output capability decision
-immediately after construction. A false value is sufficient to skip
-orchestration needed only for live progress. A true value only permits attempts:
-it does not guarantee complete geometry, visible widget output, sufficient
-terminal height, successful future I/O, or an unfinished Footer. The property
-does not re-probe and remains unchanged after `PresentationError` or
-`Footer.finish()`.
-
-`Footer.columns` exposes the terminal width observed during the last successful
-render. It is `0` before the first successful render and remains `0` when output
-is disabled because the stream is not a TTY. A render skipped because geometry
-is incomplete does not replace the last successful value.
-
-If widget output would leave fewer than two terminal rows for normal output,
-`Footer` renders a one-line warning footer. If the terminal is too short for two
-normal-output rows plus that warning, it hides the footer.
-
-`Footer.set_title()` emits ANSI OSC 2 for the terminal window or tab title.
-Before the first title change, `Footer` also tries the xterm title-stack save
-sequence and tries the matching restore sequence on exit. Terminals that do not
-support that xterm extension can ignore it.
-
-Terminal writers may report a positive short write. `Footer` continues from the
-reported character offset until the complete output has been written. A write
-or flush `OSError`, including an invalid write count, becomes
-`PresentationError`. A `ValueError` from a closed external stream uses the same
-boundary. The original exception is retained as `__cause__`.
-
-Live redraw remains recoverable after an ambiguous write or flush failure. With
-`clear_on_exit=False`, final widget output has a stricter replay boundary. Once
-writing that normal-output snapshot starts, `Footer` never regenerates or
-replays it after an exception because doing so could duplicate an unknown
-prefix. `PresentationError` propagates, and the snapshot may remain truncated.
-The Footer stays open until cleanup succeeds; a later `finish()` still clears
-live output rendered in the meantime, retries a flush known to follow a
-complete write, and restores the title.
-
-Normal final output needs a formatting width but does not use terminal rows. If
-complete geometry is unavailable, `clear_on_exit=False` uses a currently known
-positive width, then the width from the last successful render, and finally 80
-columns. The final fallback only formats normal text. It is never used for
-footer fitting, cursor addressing, scrolling margins, clearing, or
-`Footer.columns`.
-
-A title restore whose complete write was confirmed is not sent again after
-flush failure; only the flush is retried. If the restore write itself raises,
-the sequence remains eligible for conservative retry because its external effect
-is unknown. Before a later `set_title()` starts a fresh save/update cycle,
-`Footer` completes either pending recovery. If recovery fails again, no new save
-or update is emitted and the same obligation remains pending for the next call.
-If an exception is already active and title restoration or context-manager
-cleanup raises `PresentationError`, the active exception remains primary and
-receives an exception note describing the cleanup failure. On Python 3.9 and
-3.10, the note is available in `error.__notes__`. Python 3.11 and later also
-show it in tracebacks. The existing cause and context remain unchanged.
-Other cleanup failures retain normal Python precedence, so `KeyboardInterrupt`,
-`SystemExit`, and programming errors are not suppressed.
-
-## Threading And Output
-
-Built-in widgets synchronize access to their own mutable state, so `update()`,
-`advance()`, and `view()` may be called from different threads and each
-`view()` observes a complete per-widget state snapshot. `Group.view()` snapshots
-membership, then views group status and each listed child independently; it does
-not provide one atomic snapshot across child widgets.
-
-`animation_step` is an immutable, zero-based render counter and may be forwarded
-explicitly across threads. There is no ambient thread-local or context-local
-render state.
-
-`Footer` is a terminal writer, not a scheduler. Call `render()`, `clear()`,
-`finish()`, and `set_title()` from one coordinator thread, or guard those calls
-with an application lock.
-
-The library does not serialize application `print()` calls. The thread-pool
-example uses a shared lock to keep worker prints and `Footer.render()` from
-interleaving.
-
-Task functions should not depend on concrete widgets when a callback is enough.
-The examples pass neutral callbacks such as `on_progress()` and `log(message)`
-into task functions, then map return values or exceptions to widget states in a
-small adapter.
-
-## Styles
-
-`Footer` owns visual style. Pass `style=Style(...)` to the footer to control
-symbols and formatting for all built-in widgets.
-
-Built-in presets:
-
-- `Style()`: Unicode symbols without ANSI formatting.
-- `DEFAULT_STYLE`: default unformatted Unicode style instance.
-- `ASCIIStyle()`: ASCII-only and uncolored.
-- `DarkStyle()`: Unicode symbols with xterm-256 foreground colors for dark
-  backgrounds.
-- `LightStyle()`: Unicode symbols with xterm-256 foreground colors for light
-  backgrounds.
-
-The colored presets use blue for running, green for success, red for failure,
-yellow for interruption, and gray for secondary text. Secondary text is used for
-group tree prefixes, pending progress cells, and ellipses.
-
-Stateful widgets use an animated one-cell braille marker while running:
-`⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧`. Terminal states use `✓` for success, `✗` for failure,
-and `!` for interruption.
-
-All running built-in widgets in one `Footer.render()` receive the same animation
-step, including group headers, nested children, and current `Slot` content. Each
-widget selects its frame with `animation_step % len(frames)`, so animations may
-use different frame counts. The step advances once after every successful widget
-traversal. A widget-view exception does not advance it; a later fitting or
-terminal-output failure does not roll it back. Different `Footer` instances keep
-independent counters.
-
-A direct widget `view()` that omits `animation_step` uses and advances that
-widget's standalone counter. Footer and standalone counters are independent, so
-switching between the two rendering modes may repeat a marker frame. Final
-output uses the Footer's current step without advancing it. A stateful widget
-with `show_marker=False` does not consume its standalone counter because it
-does not select a frame. Footer still advances and forwards its shared step to
-all widgets.
-
-The default progress style uses `━` for completed cells, `╸` for the head, and
-`─` for pending cells. `ProgressStyle.head` is always the last completed cell
-while progress is between zero and total. For example, 5/10 over 10 cells
-renders four filled cells, one head cell, and five empty cells.
-
-Use `with_format()` on `StatusStyle`, `ProgressStyle`, `TreeStyle`, or
-`EtaStyle` to derive a formatted copy without changing the underlying text.
-Style construction rejects progress symbols with invalid measured widths and
-status or tree symbols whose measured widths differ from their peers.
-
-## Dark Or Light Background Detection
-
-Use `has_dark_background(fallback=True, timeout=2)` only as an explicit startup
-probe. It sends an OSC 11 terminal background-color query and briefly reads from
-terminal input. The probe reads from `sys.stdin` and writes to `sys.stdout` by
-default. Pass `input_stream=` or `output_stream=` when using different standard
-streams.
-
-Call it before creating `Footer`, before starting worker threads, and before
-any `input()` prompt or other stdin reader can run. Do not call it while another
-thread or prompt may read from stdin.
-
-If the terminal is not interactive, does not answer before the timeout, or
-returns an unsupported response, the function returns `fallback`.
-`timeout=0` returns `fallback` without inspecting the streams or sending a
-query. Pressing Ctrl-C during the probe restores the terminal input mode and
-raises `KeyboardInterrupt`.
-
-On Windows, the selected input stream must resolve to a console input-buffer
-handle because the underlying reader consumes process console input. Streams
-such as `NUL`, console output handles, and handles that cannot be verified return
-`fallback` before the query is sent. Wrappers, duplicate descriptors, and
-reopened `CONIN$` handles remain supported when Windows verifies their handles
-as console input buffers.
-
-The probe completes positive short writes from the reported offset. Invalid
-write counts and expected terminal write failures use `fallback`.
-
-On POSIX, expected `termios.error`, `OSError`, or `ValueError` during setup or
-the query returns `fallback`. A failure while restoring the terminal input mode
-raises `PresentationError` instead, because the terminal may remain in raw
-mode. The original platform exception is available as `__cause__`. Unexpected
-internal errors also propagate.
+Implement `view(columns, style, *, animation_step=None)`. Return a list of
+strings that fit the supplied column budget, one string per terminal row.
+An empty list takes no space. Containers pass the animation step through
+to each child.
 
 ```python
-from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background
+from ansi_footer import ASCIIStyle, Status
 
-style = DarkStyle() if has_dark_background(fallback=True) else LightStyle()
 
-with Footer(style=style) as footer:
-    ...
+class Indent:
+    def __init__(self, child):
+        self.child = child
+
+    def view(self, columns, style, *, animation_step=None):
+        if columns < 2:
+            return []
+        rows = self.child.view(columns - 2, style, animation_step=animation_step)
+        return ["  " + row for row in rows]
+
+
+item = Indent(Status("Working", show_elapsed=False))
+assert item.view(20, ASCIIStyle(), animation_step=0) == ["  | Working"]
 ```
+
+To participate in an aggregate group, expose a `state` property returning a
+`StatusState`. An optional `eta_seconds()` method can return a finite,
+non-negative real number or `None`. Booleans and non-real values raise
+`TypeError`. Negative or non-finite estimates raise `ValueError`. Keep both
+observations free of side effects. Group completion reads only states.
+During that transition, re-entering the group raises `RuntimeError` except
+when reading its state.
+
+## Threading and output
+
+Workers can update built-in widgets while another thread renders. Each
+widget reads its own state under a lock. A group selects slot occupants
+once per view, so its header estimate and child rows refer to the same
+widgets. Counts can still change between those reads. A custom widget
+shared between threads is responsible for synchronizing its own data.
+
+A slot releases its lock before calling its child's `view()`. A concurrent
+`set()` or `clear()` can return while the previous occupant is still being
+drawn. The next view uses the new selection.
+
+Keep footer operations and `print()` on one coordinator thread or serialize
+them with a shared application lock. In `examples/thread_pool.py`, workers
+report progress through a callback and the main thread handles terminal
+output and the result of each future. The group header shows how many
+downloads remain and leaves the window title alone.
+
+## Styles and animation
+
+Pass a style instance to `Footer(style=...)`.
+
+| Style | Appearance |
+| --- | --- |
+| `Style()` | Uncolored Unicode. `DEFAULT_STYLE` is the default instance. |
+| `ASCIIStyle()` | Uncolored ASCII markers, bars and tree prefixes. |
+| `DarkStyle()` | Unicode with xterm-256 colors for dark backgrounds. |
+| `LightStyle()` | Unicode with xterm-256 colors for light backgrounds. |
+
+The Unicode presets use animated braille markers for running work, `✓` for
+success, `✗` for failure and `!` for interruption. The colored presets use
+blue, green, red and yellow respectively. Gray marks tree prefixes, empty
+progress cells and ellipses.
+
+Each footer starts its animation counter at zero. One render supplies the
+same step to every widget, including nested groups and slots. Animated
+widgets select `animation_step % len(frames)`. The counter advances after
+all views return, even if a subsequent terminal write fails. A view that
+raises leaves the counter unchanged. Final output uses the current step
+without advancing it.
+
+A direct call to a stateful widget's `view()` without an explicit step uses
+its own counter when selecting a running marker. Passing an explicit step
+or hiding the marker leaves that counter unchanged.
+
+Styles are immutable. Use `with_format()` on a style component to change
+only selected fields. An empty pair of strings removes one field's formatting.
+
+```python
+from dataclasses import replace
+
+from ansi_footer import DarkStyle, Footer, Status
+
+base = DarkStyle()
+style = replace(base, status=base.status.with_format(success=("", "")))
+with Footer(style=style, clear_on_exit=False) as footer:
+    check = footer.add(Status("Connected"))
+    check.finish_as_success()
+```
+
+## Text width and ANSI formatting
+
+Give built-in widgets trusted, single-line content. Plain values and
+`Segment.text` reject ESC and C1 ANSI introducers. Put complete SGR
+formatting sequences in the optional `prefix` and `suffix` of a `Segment`.
+
+```python
+from ansi_footer import Footer, Progress, Segment
+
+with Footer(clear_on_exit=False) as footer:
+    bar = footer.add(
+        Progress(
+            label=Segment("Download", prefix="\033[1m"),
+            total=100,
+            unit=Segment("bytes", prefix="\033[2m"),
+        )
+    )
+    bar.advance(100)
+    bar.finish_as_success()
+```
+
+Rendering adds a full reset when a formatted segment needs one. A reset
+can also clear formatting set outside the segment. Wrappers containing
+plain text, partial escape sequences or cursor commands raise `ValueError`.
+Keep tabs, line breaks, carriage returns and other control characters out
+of content. A group prefix changes tab stops, so use spaces for alignment.
+
+Layout measures rendered terminal cells. Clipping preserves grapheme and
+SGR boundaries and closes active formatting. Ambiguous-width characters
+count as one cell. Actual display width can vary with the terminal and font.
+
+- Status markers must share a positive width. Tree prefixes have the same
+  requirement within their own set.
+- Progress `filled`, `head` and `empty` cells each occupy one column. The
+  opening and closing delimiters each occupy zero or one. Partial cells
+  round up. Between zero and the total, `head` marks the last filled cell.
+- The ellipsis must be a single grapheme one cell wide. The Unicode styles
+  use `…` and the ASCII style uses `~`.
+
+## Detecting the terminal background
+
+`has_dark_background()` sends an OSC 11 query and briefly reads terminal
+input. Call it explicitly at startup, before worker threads, prompts or other
+readers use stdin. It defaults to `sys.stdin` and `sys.stdout`. Select the
+same output stream as the footer when writing elsewhere.
 
 ```python
 import sys
 
-from ansi_footer import DarkStyle, Footer, LightStyle, has_dark_background
+from ansi_footer import DarkStyle, Footer, LightStyle, Status, has_dark_background
 
-style = DarkStyle() if has_dark_background(output_stream=sys.stderr) else LightStyle()
-
-with Footer(stream=sys.stderr, style=style) as footer:
-    ...
+dark = has_dark_background(output_stream=sys.stderr)
+with Footer(
+    stream=sys.stderr, style=DarkStyle() if dark else LightStyle(), clear_on_exit=False
+) as footer:
+    footer.add(Status("Ready")).finish_as_success()
 ```
 
-The examples use `--style auto` by default and call
-`has_dark_background()` explicitly. Pass `--style default` for uncolored
-Unicode, or `--style ascii` for ASCII-only output.
+The default timeout is two seconds and `fallback` defaults to `True`.
+Non-interactive streams, an unavailable or unrecognized response, and
+expected query failures return the fallback. A zero timeout skips the
+probe entirely. A negative timeout raises `ValueError`. Ctrl-C raises
+`KeyboardInterrupt`.
 
-## Text Width And ANSI Content
+On Windows the input stream must be a verified console input buffer. On
+POSIX the probe temporarily changes the input mode and restores it on exit,
+including after Ctrl-C. A restoration failure raises `PresentationError`
+because the terminal may still be in raw mode. Unexpected errors propagate.
 
-Widget text, status text, progress labels, and progress units are trusted
-one-line content, not arbitrary terminal streams. Plain values and
-`Segment.text` reject ESC and C1 ANSI introducers. Use a `Segment` when content
-needs terminal styling.
+## Terminal behavior
 
-`Segment.prefix` and `Segment.suffix` may be empty or contain a concatenation
-of complete SGR formatting sequences. Other CSI commands, every OSC command,
-plain text mixed into a wrapper, and incomplete sequences raise `ValueError`.
+### Live output
 
-Formatting is local to the Segment's own text. When a formatted Segment does
-not end with a full SGR reset, rendering appends `ESC[0m`. A wrapper that already
-ends with `ESC[m` or `ESC[0m` is unchanged. Do not use an empty or prefix-only
-Segment as an open formatting control for later content.
+`Footer` uses [ANSI scrolling margins](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences#scrolling-margins)
+to keep a live area below ordinary output. Rendering never reads stdin
+or queries the cursor position.
 
-The conservative full reset can clear formatting established outside the
-Segment. The library cannot restore unknown outer terminal state because it
-does not model that state.
+`Footer.supports_live_rendering` records the capability detected at
+construction. It stays fixed even after a failure or after `finish()`.
+A non-interactive stream or `TERM=dumb` disables live output, title changes
+and the final snapshot. On Windows, `Footer` tries to enable virtual terminal
+processing with `GetConsoleMode` and `SetConsoleMode`.
 
-The library does not validate unrelated control characters. Callers remain
-responsible for keeping widget content compatible with the footer. Tabs,
-newlines, carriage returns, BEL, and similar controls can break the
-one-widget-line layout. Raw tabs are unsupported because their absolute stops
-change when a group prefix moves a child widget; pass the intended spaces
-instead.
+Live rendering needs a positive width and height. Positive `COLUMNS` and
+`LINES` values take precedence independently over the stream's dimensions.
+`Footer.columns` starts at zero and records the last successful render width.
+A skipped or failed render leaves that value unchanged.
 
-The layout measures rendered text in terminal cells. SGR formatting does not
-consume cells; CJK characters, combining sequences, emoji, and zero-width
-joiner sequences are measured from their Unicode display behavior. Clipping
-preserves grapheme and SGR boundaries and closes active formatting before later
-footer content.
+The first draw and changes in footer height make room by scrolling, then
+place the cursor on the last row above the footer. If fewer than two rows
+would remain for ordinary output, the footer shows a one-line warning.
+A terminal with two rows or fewer hides the footer.
 
-Use `Segment` when text and its formatting should remain separate. A segment
-owns only its text and optional SGR prefix and suffix. It does not accept a
-caller-supplied width or choose whether it can be truncated.
+### Resizing and cleanup
+
+`render()` and `clear()` observe changes in terminal height. After a resize,
+the old rows may contain application output. The footer resets the scrolling
+margins and leaves those rows alone. The next draw scrolls fresh rows into
+place. A previous frame can remain in terminal history. A resize that is
+reversed between calls cannot be detected.
+
+If either dimension is unknown, `render()` skips widget views and releases
+any existing live area without erasing uncertain rows. A later render with
+both dimensions available can draw again.
+
+`clear()` releases the live area and allows future renders. `finish()` also
+closes the footer. Repeated calls to `finish()` or `clear()` are safe.
+Adding widgets, rendering or changing the title after closing raises
+`RuntimeError`. With `clear_on_exit=False`, the footer releases the scrolling
+margins before requesting the final view. That ordinary text uses the current
+width, the last successful width or finally 80 columns. The fallback is only
+for formatting final text.
+
+`set_title()` sends an OSC 2 window title. The footer asks the terminal
+to save the original title before the first change and restore it on exit.
+This requires the [xterm title stack](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Title-Modes).
+Some terminals, including [Ghostty 1.4.0](https://github.com/ghostty-org/ghostty/blob/v1.4.0/src/termio/stream_handler.zig#L383-L389),
+can change the title but ignore the save and restore requests. To preserve
+the title across terminals, use `group.update()` for temporary messages.
+
+### Handling presentation failures
+
+When progress is optional, catch `PresentationError` around terminal
+operations. Continue the work and still attempt cleanup.
 
 ```python
-from ansi_footer import Progress, Segment
+from contextlib import suppress
 
-Progress(
-    label=Segment("Download", prefix="\033[1m", suffix="\033[0m"),
-    total=100,
-    unit=Segment("bytes", prefix="\033[2m", suffix="\033[0m"),
-)
+from ansi_footer import Footer, PresentationError, Progress
+
+
+def process_batch(items, process):
+    if not items:
+        return
+
+    footer = Footer()
+    bar = footer.add(Progress(total=len(items)))
+    show = footer.supports_live_rendering
+    try:
+        for item in items:
+            process(item)
+            bar.advance()
+            if show:
+                try:
+                    footer.render()
+                except PresentationError:
+                    show = False
+        bar.finish_as_success()
+    finally:
+        with suppress(PresentationError):
+            footer.finish()
+
+
+process_batch(["Index", "Images", "Archive"], print)
 ```
 
-Plain strings cannot contain ANSI formatting. Keep formatting explicit through
-`Segment(prefix=..., suffix=...)`.
+A positive short write resumes at the reported offset. Write and flush
+failures from `OSError` or `ValueError`, including invalid write counts and
+closed streams, raise `PresentationError` with the original error as
+`__cause__`. Widget validation errors propagate separately.
 
-Style symbols are also `Segment` objects. All running and terminal status
-markers must have one common measured width. All tree prefixes must also share
-one measured width. These invariants keep animation frames and nested lines
-aligned without a second declared-width value.
+A later render can redraw the live area. Once writing the final snapshot
+begins, a failure may leave partial output. Retrying `finish()` resumes
+cleanup without repeating that snapshot. If only a flush failed after a
+completed write, the footer retries the flush. A failed title restore write
+can be retried before the next title change or during cleanup.
 
-`ProgressStyle.filled`, `head`, and `empty` must each occupy one cell.
-`ProgressStyle.open` and `close` must occupy zero or one cell. Progress labels
-and units are flexible; ratios, percentages, ETA values, and elapsed times are
-kept atomic when the terminal becomes narrow.
-
-The configured ellipsis marks truncation. It must contain exactly one grapheme
-and occupy exactly one terminal cell; invalid custom styles raise `ValueError`.
-The Unicode styles use `…`, and `ASCIIStyle` uses `~`. SGR formatting may be
-attached through the segment wrappers; truncation contains that formatting so
-it cannot affect later output.
-
-Unicode ambiguous-width characters are treated as one cell. A terminal or font
-can choose different display widths, so alignment can still vary for ambiguous
-or newly introduced glyphs.
-
-## Package Shape
-
-The project uses the standard `src/` layout:
-
-```text
-src/
-  ansi_footer/
-```
-
-The import package name is `ansi_footer`. The distribution name is
-`ansi-footer`.
-
-## Installation
-
-Use these commands when consuming a tagged release. This repository is private,
-so the calling environment must already be authenticated for GitHub access.
-
-Install from a tag over HTTPS:
-
-```console
-python -m pip install "ansi-footer @ git+https://github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
-```
-
-For private GitHub repositories, SSH avoids storing a token in project files:
-
-```console
-python -m pip install "ansi-footer @ git+ssh://git@github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z"
-```
-
-In another project's `pyproject.toml`:
-
-```toml
-dependencies = [
-    "ansi-footer @ git+ssh://git@github.com/Kerrigan29a/py_ansi_footer.git@vX.Y.Z",
-]
-```
-
-For private release artifacts, download the wheel first with an authenticated
-tool, then install the local file. A direct `pip install
-https://github.com/.../releases/download/...` request does not normally reuse
-Git or SSH credentials.
-
-```console
-gh release download vX.Y.Z \
-  --repo Kerrigan29a/py_ansi_footer \
-  --pattern "ansi_footer-X.Y.Z-py3-none-any.whl" \
-  --dir /tmp/py_ansi_footer
-
-python -m pip install /tmp/py_ansi_footer/ansi_footer-X.Y.Z-py3-none-any.whl
-```
-
-## Private Project Integration
-
-When another private project needs an immediate `ansi-footer` change, keep a
-development checkout inside that project, ignore it from the parent repository,
-and install it editable into the parent project's virtual environment.
-
-From project `A`:
-
-```console
-mkdir -p .dev
-git clone git@github.com:Kerrigan29a/py_ansi_footer.git .dev/py_ansi_footer
-printf ".dev/\n" >> .gitignore
-python -m pip install -e .dev/py_ansi_footer
-```
-
-Then edit `.dev/py_ansi_footer` from the same editor or Codex session. The
-editable install makes changes available immediately to project `A`.
-
-Check which checkout is being imported:
-
-```console
-python -c "import ansi_footer; print(ansi_footer.__file__)"
-```
-
-Commit and push the library change from the nested checkout:
-
-```console
-git -C .dev/py_ansi_footer status
-git -C .dev/py_ansi_footer add -A
-git -C .dev/py_ansi_footer commit -m "fix: describe the ansi-footer change"
-git -C .dev/py_ansi_footer push
-```
-
-Keep `.dev/py_ansi_footer` out of project `A`'s Git history. When the change is
-stable, tag an `ansi-footer` release and move project `A` back to a tagged
-dependency.
-
-If you prefer not to clone the repository twice, use a Git worktree from the
-main checkout:
-
-```console
-mkdir -p ~/Documents/project_A/.dev
-git -C ~/Documents/py_ansi_footer worktree add \
-  ~/Documents/project_A/.dev/py_ansi_footer \
-  -b feature/ansi-footer-change \
-  main
-
-cd ~/Documents/project_A
-python -m pip install -e .dev/py_ansi_footer
-```
-
-Use a separate branch for the worktree because Git cannot check out the same
-branch in two worktrees at once.
-
-## Development
-
-Create a virtual environment and install development dependencies:
-
-```console
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-```
-
-Runtime dependencies live in `project.dependencies`. Development tools live in
-the `dev` optional dependency group in [pyproject.toml](pyproject.toml).
-Ruff and ty target Python 3.9. Mypy checks the active interpreter, so each
-CI job checks the types available on its own Python version.
-
-Run checks:
-
-```console
-python scripts/verify.py
-```
-
-Format and fix lintable issues:
-
-```console
-python -m ruff format src tests examples scripts
-python -m ruff check --fix src tests examples scripts
-```
-
-Run examples from the editable install:
-
-```console
-python examples/dynamic_pipeline.py --style ascii
-python examples/simple.py --style ascii
-python examples/thread_pool.py --style ascii
-```
-
-Build and verify distribution artifacts:
-
-```console
-python scripts/verify_distributions.py
-```
-
-Distribution verification requires `dist` to be absent or empty. It then checks
-and smoke-tests exactly one wheel and one source distribution, rejecting any
-additional artifact.
-
-After changing the package version, refresh editable metadata before checking
-the installed distribution version:
-
-```console
-python -m pip install -e ".[dev]"
-python scripts/check_release_version.py vX.Y.Z --check-installed
-```
-
-## Release
-
-Before releasing:
-
-1. Update `__version__` in
-   [src/ansi_footer/\_\_init\_\_.py](src/ansi_footer/__init__.py).
-2. Run the checks.
-3. Validate that the intended tag matches the package version.
-4. Commit the version change.
-5. Create and push a semantic version tag.
-
-```console
-python scripts/check_release_version.py vX.Y.Z --check-installed
-git tag vX.Y.Z
-git push origin main
-git push origin vX.Y.Z
-```
+If context manager cleanup raises `PresentationError` while an application
+exception is active, the original exception remains primary. The cleanup
+failure appears in `error.__notes__`, also shown in tracebacks on Python
+3.11 and later. Other cleanup exceptions follow normal Python rules.

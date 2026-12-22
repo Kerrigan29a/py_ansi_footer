@@ -1,0 +1,124 @@
+# Development and releases
+
+The [README](README.md) covers the public API and examples. The
+[design notes](DESIGN.md) explain how the application, widgets and terminal
+share responsibility for a frame.
+
+## Development
+
+Use Python 3.9 or newer. From the checkout, create an environment and run
+the local checks. The activation command below is for a POSIX shell.
+
+```console
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+python scripts/verify.py
+```
+
+Ruff and ty target Python 3.9. The test stage checks types with mypy on the
+current interpreter, runs the unit tests and exercises the examples outside
+the checkout. To see the live footer, run `python examples/simple.py` in a
+terminal.
+
+To try an unreleased change in another project, activate that project's
+environment and run `python -m pip install -e /path/to/py_ansi_footer`.
+Switch back to a PyPI release when the change ships.
+
+## CI and publishing
+
+[CI](.github/workflows/ci.yml) runs for pushes to `main` and pull requests
+targeting `main`. It builds the source archive and wheel once on Python 3.15,
+checks both with Twine and installs each in isolation. It tests that wheel
+on Python 3.9 through 3.15, including free-threaded 3.14 and 3.15.
+
+The two publishing workflows have separate triggers and destinations. Each
+calls CI and uploads the two files from that run only after all checks pass.
+Only the upload job uses the matching token.
+
+Both indexes are public. Each has its own accounts, tokens and release history.
+
+| Index | GitHub Actions repository secret | Trigger |
+| --- | --- | --- |
+| [TestPyPI](https://test.pypi.org/manage/account/token/) | `TEST_PYPI_API_TOKEN` | Run [TestPyPI](.github/workflows/cd.test.yml) manually on `main` |
+| [PyPI](https://pypi.org/manage/account/token/) | `PYPI_API_TOKEN` | Push a `vX.Y.Z` tag to run [CD](.github/workflows/cd.yml) |
+
+Verify the email address on each account. Create a token scoped to
+`ansi-footer` and save its full value, including `pypi-`, in the matching
+[repository secret](https://github.com/Kerrigan29a/py_ansi_footer/settings/secrets/actions/new).
+If the project does not exist on an index yet, use **Entire account** for
+the first upload there. Then replace that secret with a
+[project-scoped token](https://docs.pypi.org/publishing/publishing-to-pypi/)
+and revoke the initial token on that index.
+
+## Test a release on TestPyPI
+
+In [Actions → TestPyPI](https://github.com/Kerrigan29a/py_ansi_footer/actions/workflows/cd.test.yml),
+select **Run workflow**, choose `main` and start the run. The workflow must
+be on the default branch for this button to appear.
+
+The build appends `.devN` to the version in the runner's checkout, where
+`N` is the workflow run number. For example, run 14 for `0.5.0` builds
+`0.5.0.dev14`. A new run gets a new number. Re-running a failed job keeps
+the original number. This leaves the repository version and tags untouched.
+
+After CI passes and the upload succeeds, check the
+[TestPyPI project](https://test.pypi.org/project/ansi-footer/). To try the
+wheel in a fresh environment, substitute the version from the run summary.
+Install the runtime dependency from PyPI, then fetch just the test wheel
+from TestPyPI.
+
+```console
+python -m pip install "wcwidth>=0.8.2,<1"
+python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: "ansi-footer==0.5.0.dev14"
+python -m pip check
+python -c "import ansi_footer; print(ansi_footer.__version__)"
+```
+
+## Release on PyPI
+
+1. Set `__version__` in [the package](src/ansi_footer/__init__.py). Use the
+   same version in the tag, prefixed with `v`. Replace `X.Y.Z` below.
+2. Refresh the editable metadata and run the checks with an empty or absent
+   `dist/` directory.
+
+   ```console
+   python -m pip install -e ".[dev]"
+   python scripts/check_release_version.py vX.Y.Z --check-installed
+   python scripts/verify.py
+   python scripts/verify_distributions.py
+   ```
+
+3. Inspect the files that will become public on PyPI. The wheel contains the
+   library, type marker, license and metadata. The source archive also ships
+   the README, build configuration, examples and `.gitignore`. Keep internal
+   documentation out of the README because it is the public project description.
+
+   ```console
+   python -m zipfile -l dist/ansi_footer-X.Y.Z-py3-none-any.whl
+   python -m tarfile -l dist/ansi_footer-X.Y.Z.tar.gz
+   ```
+
+4. Commit the changes and get them onto `main`. Once CI passes, tag the
+   tested commit and push only that tag to start publication.
+
+   ```console
+   git tag -a vX.Y.Z -m "Release X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+5. Check [PyPI](https://pypi.org/project/ansi-footer/) and the GitHub
+   release. In a clean environment run `python -m pip install "ansi-footer==X.Y.Z"`.
+
+CD checks the tag against the source and installed versions. After PyPI
+succeeds, the GitHub release attaches the same two files.
+
+## Retry a failed upload
+
+- If a secret is missing, set it and re-run failed jobs.
+- For a partial TestPyPI upload, start a new manual run to get a fresh version.
+- For a partial PyPI upload, compare the published file hashes with the
+  verified artifacts before recovering. PyPI filenames cannot be reused.
+  Ship changes under a new version and leave existing tags in place.
+- If only the GitHub release fails, re-run that job alone.
