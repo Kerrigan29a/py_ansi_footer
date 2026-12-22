@@ -1,26 +1,9 @@
 # ansi-footer
 
-`ansi-footer` keeps status lines and progress bars at the bottom of an
-interactive terminal. Ordinary `print()` output scrolls above them. Redirect
-the stream to a file or pipe and the footer stays silent.
-
-## Installation
-
-Use Python 3.9 or newer. Install a published release from PyPI with pip.
-
-```console
-python -m pip install ansi-footer
-```
-
-To install from source, run this command in the checkout or unpacked source
-directory.
-
-```console
-python -m pip install .
-```
-
-The Python import is `ansi_footer`. Its only runtime dependency is `wcwidth`,
-which measures and clips text in terminal cells.
+`ansi-footer` is a Python 3.9+ library that keeps status lines and progress
+bars at the bottom of an interactive terminal. Ordinary `print()` output
+scrolls above them. Redirect the stream to a file or pipe and the footer
+stays silent.
 
 ## Quick start
 
@@ -44,8 +27,8 @@ removes the live area on exit. With `False`, the footer also prints a final
 snapshot, including the success marker in this example. Closing the footer
 leaves widget states unchanged.
 
-The source distribution includes three demos. After installation, run them
-from the source directory in an interactive terminal.
+The source distribution includes three demos. Run them from the source
+directory in an interactive terminal.
 
 ```console
 python examples/simple.py
@@ -340,9 +323,10 @@ plain text, partial escape sequences or cursor commands raise `ValueError`.
 Keep tabs, line breaks, carriage returns and other control characters out
 of content. A group prefix changes tab stops, so use spaces for alignment.
 
-Layout measures rendered terminal cells. Clipping preserves grapheme and
-SGR boundaries and closes active formatting. Ambiguous-width characters
-count as one cell. Actual display width can vary with the terminal and font.
+`ansi-footer` uses `wcwidth` to measure text in terminal cells. Clipping
+preserves grapheme and SGR boundaries and closes active formatting.
+Ambiguous-width characters count as one cell. Actual display width can
+vary with the terminal and font.
 
 - Status markers must share a positive width. Tree prefixes have the same
   requirement within their own set.
