@@ -2526,6 +2526,69 @@ class GroupTests(TestCase):
 
 
 class ProgressTests(TestCase):
+    def test_updating_the_label_preserves_the_measurement_and_group(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL)
+            bar = group.add(
+                Progress(label="First", total=3, current=1, unit="jobs", show_rate=True)
+            )
+            clock.return_value = 10
+            bar.update(2, label=Segment("Second", prefix="\033[32m"))
+            line = group.view(80, ASCIIStyle(), animation_step=0)[1]
+            self.assertIn("\033[32mSecond\033[0m", line)
+            self.assertIn("2/3 jobs", line)
+            self.assertTrue(line.endswith("0.1 jobs/s 00:00:10 (ETA 00:00:10)"))
+            self.assertEqual(group.eta_seconds(), 10)
+            bar.update(3)
+            self.assertIn("Second", bar.view(80, DEFAULT_STYLE)[0])
+            bar.update(3, label="")
+            self.assertTrue(bar.view(80, ASCIIStyle())[0].startswith("#"))
+            bar.finish_as_success()
+            group.finish()
+            self.assertIs(group.state, StatusState.SUCCESS)
+
+    def test_dynamic_label_leaves_the_count_visible_in_a_tree(self) -> None:
+        group = Group("Checks", show_elapsed=False)
+        bar = group.add(
+            Progress(
+                label="Run offline · lean --version",
+                total=2,
+                show_eta=False,
+                show_elapsed=False,
+            )
+        )
+        bar.update(1, label="Run offline · lake --version")
+        for style in (ASCIIStyle(), DEFAULT_STYLE, DarkStyle(), LightStyle()):
+            for width in range(21, 39):
+                line = group.view(width, style, animation_step=0)[1]
+                self.assertEqual(cell_width(line), width)
+                self.assertTrue(line.endswith(" 1/2"), line)
+                if width >= 32:
+                    self.assertIn("Run offline · lake", line)
+                if width == 38:
+                    self.assertIn("lake --version", line)
+
+    def test_rejected_updates_leave_both_count_and_label_alone(self) -> None:
+        bar = Progress(label="Initial", total=2, show_elapsed=False, show_eta=False)
+        with self.assertRaises(ValueError):
+            bar.update(3, label="Too far")
+        with self.assertRaises(ValueError):
+            bar.update(1, label="\033[31mInvalid")
+        self.assertIn("Initial", bar.view(30, ASCIIStyle())[0])
+        self.assertEqual(bar.current, 0)
+
+        class FinishingLabel:
+            def __str__(self) -> str:
+                bar.finish_as_success()
+                return "Changed"
+
+        with self.assertRaises(RuntimeError):
+            bar.update(1, label=FinishingLabel())
+        with self.assertRaises(RuntimeError):
+            bar.update(1, label="Late")
+        self.assertIn("Initial", bar.view(30, ASCIIStyle())[0])
+        self.assertEqual(bar.current, 0)
+
     def test_rate_survives_discovering_the_total_of_a_resumed_transfer(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
             bar = Progress(

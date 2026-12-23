@@ -85,6 +85,34 @@ class RefreshTests(TestCase):
         bar.finish_as_success()
         self.footer.render()
 
+    def test_refresh_uses_one_snapshot_for_count_and_label(self) -> None:
+        bar = self.footer.add(
+            Progress(label="lean", total=2, show_elapsed=False, show_eta=False)
+        )
+        sampled = Event()
+        updated = Event()
+        caller = current_thread()
+
+        def wait_after_snapshot(seconds: float) -> str:
+            if current_thread() is not caller:
+                sampled.set()
+                if not updated.wait(5):
+                    raise TimeoutError("update blocked during formatting")
+            return ""
+
+        with patch.object(bar._elapsed, "text_for", side_effect=wait_after_snapshot):
+            with auto_refresh(self.footer, interval=0.001):
+                try:
+                    self.assertTrue(sampled.wait(5))
+                    bar.update(1, label="lake")
+                finally:
+                    updated.set()
+        self.footer.render()
+        frames = self.stream.getvalue()
+        self.assertRegex(frames, r"lean \.+ 0/2")
+        self.assertRegex(frames, r"lake #+\.+ 1/2")
+        self.assertNotRegex(frames, r"lake \.+ 0/2")
+
     def test_redirected_output_stays_silent_and_starts_no_thread(self) -> None:
         stream = StringIO()
         with (

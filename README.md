@@ -165,6 +165,11 @@ bar.finish_as_success()
 - Reaching the total leaves the task running. Finishing records an outcome
   and preserves the current count, even after a partial transfer.
 
+When the current item changes, use `bar.update(1, label="Run offline · lake")`.
+The next frame sees the new count and label together. The same bar keeps
+its elapsed time, speed sample and place in the group. Omit `label` to
+keep it, or pass `label=""` to clear it.
+
 If the total is unknown, start with `Progress(total=None)`. The row shows
 the count and unit, with optional speed and elapsed time. Call
 `set_total(n)` once while running to add a bar and enable the ETA. The

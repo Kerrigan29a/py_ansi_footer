@@ -90,8 +90,10 @@ the branch color. The group headings have no marker.
    :end-at: queue(root, "Clean up")
 
 The active slot switches to :class:`Status` or :class:`Progress`.
-Starting the clock here excludes time spent waiting. On completion,
-another static row shows the result and duration in the same position.
+Starting the clock here excludes time spent waiting. The offline check
+uses one bar for both commands. :meth:`Progress.update` changes the label
+and count together while the timer keeps running. On completion, another
+static row shows the result and duration in the same position.
 
 .. literalinclude:: ../../examples/pending.py
    :language: python

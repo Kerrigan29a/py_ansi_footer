@@ -142,11 +142,30 @@ class Progress(StatefulWidget):
         _, eta = _estimates(current, total, self._initial, elapsed)
         return eta
 
-    def update(self, current: int, /) -> None:
-        """Set an absolute count between zero and the known total, if any."""
+    def update(self, current: int, /, *, label: object = None) -> None:
+        """Set the count and optionally replace the label in one snapshot.
+
+        The count must be between zero and the known total, if any. Pass
+        text or a `Segment` as `label`, an empty string to clear it, or
+        `None` to leave it alone. The timer and initial offset stay intact.
+
+            >>> from ansi_footer import Progress
+            >>> check = Progress(label="Run offline · lean", total=2)
+            >>> check.update(1, label="Run offline · lake")
+            >>> check.current
+            1
+        """
+        replacement = None
+        if label is not None:
+            with self._lock:
+                self._require_running()
+            # A user-defined __str__ can block or even finish the task.
+            replacement = content_segment(label)
         with self._lock:
             self._require_running()
             self._current = _validate_current(current, self._total)
+            if replacement is not None:
+                self._label = replacement
 
     def advance(self, amount: int = 1) -> None:
         """Add completed units atomically. Exceeding the total raises `ValueError`."""
@@ -171,13 +190,14 @@ class Progress(StatefulWidget):
         with self._lock:
             current = self._current
             total = self._total
+            label = self._label
             running = self._state is StatusState.RUNNING
             elapsed_seconds = self._elapsed.elapsed_seconds()
             marker = self._marker_segment(style, animation_step)
 
         elapsed = self._elapsed.text_for(elapsed_seconds)
         rate, remaining = _estimates(current, total, self._initial, elapsed_seconds)
-        label_text = self._label.render()
+        label_text = label.render()
         unit_text = self._unit.render()
         unit_text = f" {unit_text}" if cell_width(unit_text) else ""
         marker_text = ""

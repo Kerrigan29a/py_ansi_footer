@@ -92,11 +92,23 @@ def demo(style: Style, marker: int = DEFAULT_MARKER) -> None:
                 started = monotonic()
                 if slot is extract:
                     result = extract_files(slot)
+                elif slot is offline:
+                    separator = "-" if isinstance(style, ASCIIStyle) else "·"
+                    check = slot.set(
+                        Progress(
+                            label=f"Run offline {separator} lean --version",
+                            total=2,
+                            show_eta=False,
+                            show_elapsed=False,
+                        )
+                    )
+                    pause(0.6)
+                    check.update(1, label=f"Run offline {separator} lake --version")
+                    pause(0.7)
+                    check.advance()
+                    check.finish_as_success()
                 else:
-                    task = slot.set(Status(label, show_elapsed=False))
-                    if slot is offline:
-                        pause(0.6)
-                        task.update("Run offline    1/2    lean, lake")
+                    slot.set(Status(label, show_elapsed=False))
                     pause(0.7)
                 duration = f"{monotonic() - started:.2f} s"
                 slot.set(StaticRow(style.status.success, result, duration))
