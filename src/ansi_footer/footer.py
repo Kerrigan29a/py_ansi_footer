@@ -1,34 +1,34 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Manage the lifetime and output of a live terminal footer."""
+
 import os
 import sys
 from enum import Enum, auto
+from threading import Lock
 from types import TracebackType
-from typing import Optional, TextIO, TypeVar
+from typing import Optional, TextIO, TypeVar, Union
 
 from ansi_footer._errors import PresentationError, add_note
-from ansi_footer._terminal_io import _write_text
-from ansi_footer._widget import Widget, WidgetT
-from ansi_footer._windows_console import enable_windows_virtual_terminal
-from ansi_footer.ansi import (
-    clear_line,
-    cursor_to,
-    reset_scroll_region,
-    restore_cursor,
-    restore_window_title,
-    save_cursor,
-    save_window_title,
-    scroll_region,
-    window_title,
+from ansi_footer._frame import (
+    FrameUpdate,
+    fit_footer,
+    plan_update,
+    recovery_commands,
+    release_commands,
 )
-from ansi_footer.segment import fit_text
+from ansi_footer._terminal_io import StreamWriter, _fileno
+from ansi_footer._widget import Widget, WidgetT
+from ansi_footer._windows_console import (
+    WindowsConsoleWriter,
+    enable_windows_virtual_terminal,
+)
+from ansi_footer.ansi import RESTORE_WINDOW_TITLE, SAVE_WINDOW_TITLE, window_title
 from ansi_footer.style import DEFAULT_STYLE, Style
 from ansi_footer.widgets._layout import snapshot_children, view_children
 
 _FooterT = TypeVar("_FooterT", bound="Footer")
-_MIN_NORMAL_OUTPUT_LINES = 2
-_LIVE_AREA_TOO_TALL_MESSAGE = "Live footer cannot be shown; enlarge terminal"
 _FALLBACK_TEXT_WIDTH = 80
 
 
@@ -39,14 +39,19 @@ class _TitlePhase(Enum):
     RESTORE_FLUSH_PENDING = auto()
 
 
-class _DetachPhase(Enum):
-    INACTIVE = auto()
-    RESTORE_BEFORE_RESTART = auto()
-    RESTORE_PENDING = auto()
-    FLUSH_PENDING = auto()
-
-
 class Footer:
+    """Reserve terminal rows for widgets while normal output scrolls above them.
+
+    Use one footer per terminal, preferably as a context manager. `stream`
+    defaults to the current `sys.stdout`. Set `clear_on_exit=False` to print
+    a final snapshot after releasing the live rows. `style` controls markers,
+    bars, tree prefixes and time estimates.
+
+    Keep rendering and lifecycle operations on one thread. Workers may update
+    built-in widgets. While `auto_refresh` is active, let its timer own rendering.
+    A terminal write or flush failure raises `PresentationError`.
+    """
+
     def __init__(
         self,
         *,
@@ -55,22 +60,26 @@ class Footer:
         style: Style = DEFAULT_STYLE,
     ) -> None:
         self._stream = stream if stream is not None else sys.stdout
-        self._clear_on_exit = clear_on_exit
+        self._writer: Union[StreamWriter, WindowsConsoleWriter] = StreamWriter(
+            self._stream
+        )
+        self._final_output_due = not clear_on_exit
         self._style = style
         self._widgets: list[Widget] = []
         self._animation_step = 0
-        self._height = 0
         self._footprint_terminal_height: Optional[int] = None
-        self._recovery_pending = False
+        self._previous: list[str] = []
+        # None means idle. An empty string leaves only the flush to retry.
+        self._pending_cleanup: Optional[str] = None
+        self._output_lock = Lock()
+        self._partial_line = False
         self._columns = 0
         self._finished = False
-        self._final_output_started = False
-        self._final_output_flush_pending = False
         self._title_phase = _TitlePhase.INACTIVE
-        self._detach_phase = _DetachPhase.INACTIVE
         self._is_terminal = _stream_is_terminal(self._stream)
 
     def __enter__(self: _FooterT) -> _FooterT:
+        """Return the footer without drawing or reading terminal input."""
         return self
 
     def __exit__(
@@ -79,6 +88,7 @@ class Footer:
         exc: Optional[BaseException],
         traceback: Optional[TracebackType],
     ) -> None:
+        """Finish the footer and preserve an active application exception."""
         try:
             self.finish()
         except PresentationError as cleanup_error:
@@ -87,11 +97,24 @@ class Footer:
             add_note(exc, f"Footer cleanup also failed: {cleanup_error}")
 
     def add(self, widget: WidgetT) -> WidgetT:
+        """Append a widget and return it for later updates.
+
+        A custom widget implements `view(columns, style, *, animation_step=None)`
+        and returns a list of strings, each within the given cell budget.
+        An empty list takes no space. Adding to a closed footer raises
+        `RuntimeError`.
+        """
         self._require_open()
         self._widgets.append(widget)
         return widget
 
     def set_title(self, title: str) -> None:
+        """Request a window title change on a live terminal.
+
+        The first call asks the terminal to save the original title. Restoration
+        on exit depends on terminal support for the xterm title stack. Use a
+        group heading for a temporary message when restoration is essential.
+        """
         self._require_open()
         if not self._is_terminal:
             return
@@ -101,118 +124,115 @@ class Footer:
         ):
             self._restore_title_if_needed()
         if self._title_phase is _TitlePhase.INACTIVE:
-            self._write(save_window_title())
+            self._write(SAVE_WINDOW_TITLE)
             self._title_phase = _TitlePhase.ACTIVE
         self._write(window_title(title))
         self._flush()
 
     def render(self) -> None:
+        """Draw one frame, writing only changed rows at a stable size.
+
+        Call between application writes. All widgets in a frame share an
+        animation step. If the dimensions are unknown, release any live area
+        and skip the views. A closed footer raises `RuntimeError`.
+        """
         self._require_open()
         if not self._is_terminal:
             return
 
         terminal_size = _terminal_size(self._stream)
-        if terminal_size is None:
-            if self._detach_phase is not _DetachPhase.INACTIVE or self._height:
-                self._detach_footer()
-            return
-        if self._detach_phase is not _DetachPhase.INACTIVE:
-            self._detach_footer()
+        with self._output_lock:
+            self._resume_cleanup()
+            if terminal_size is None:
+                if self._previous:
+                    self._release(None)
+                return
 
         terminal_height = terminal_size.lines
-        geometry_untrusted = self._footprint_is_untrusted(terminal_height)
-        if geometry_untrusted:
+        if self._footprint_terminal_height != terminal_height:
             self._footprint_terminal_height = None
 
         columns = terminal_size.columns
         lines = self._view(columns)
         self._animation_step += 1
-        lines = self._fit_footer(lines, terminal_height, columns)
-        if lines:
-            self._draw_footer(lines, terminal_height, geometry_untrusted)
-        else:
-            self.clear()
-        self._columns = columns
-
-    def _draw_footer(
-        self, lines: list[str], terminal_height: int, geometry_untrusted: bool
-    ) -> None:
-        footer_height = len(lines)
-        normal_bottom = terminal_height - footer_height
-        footer_top = normal_bottom + 1
-        previous_height = self._height
-        if previous_height == 0:
-            self._footprint_terminal_height = terminal_height
-
-        conservative_anchor = (
-            geometry_untrusted
-            or self._recovery_pending
-            or previous_height != footer_height
+        lines = fit_footer(lines, terminal_size, self._style.ellipsis)
+        update = plan_update(
+            lines,
+            terminal_size,
+            previous=self._previous,
+            previous_height=self._footprint_terminal_height,
+            previous_columns=self._columns,
         )
-        self._height = max(previous_height, footer_height)
-        self._recovery_pending = True
+        # A view can wait for a worker that's printing. Reserve the terminal
+        # only for the commands that actually borrow the cursor.
+        with self._output_lock:
+            if self._partial_line:
+                return
+            if not lines:
+                self.clear()
+            elif update is not None:
+                self._apply_update(update, terminal_height)
+                self._footprint_terminal_height = terminal_height
+                self._previous = lines
+            self._columns = columns
 
-        if geometry_untrusted:
-            # Scrolling at the current bottom creates rows that are safe to redraw.
-            self._write(reset_scroll_region())
-            self._write(cursor_to(terminal_height))
-        if conservative_anchor:
-            self._write("\n" * (footer_height + 1))
-        else:
-            self._save_cursor()
-
-        if not geometry_untrusted:
-            self._clear_previous_footer(terminal_height, previous_height)
-        self._write(scroll_region(1, normal_bottom))
-
-        for index, line in enumerate(lines):
-            self._write(cursor_to(footer_top + index))
-            self._write(f"{clear_line()}{line}")
-
-        if conservative_anchor:
-            self._write(cursor_to(normal_bottom))
-        else:
-            self._write(restore_cursor())
-            self._detach_phase = _DetachPhase.INACTIVE
-        self._flush()
-        self._height = footer_height
-        self._footprint_terminal_height = terminal_height
-        self._recovery_pending = False
+    def _apply_update(self, update: FrameUpdate, height: int) -> None:
+        # Only claim new rows once the terminal has accepted the scroll.
+        bottom = update.old_bottom
+        try:
+            if update.reserve and self._writer.reserve_separately:
+                self._write(update.reserve)
+                bottom = update.bottom
+                self._flush()
+                self._write(update.paint)
+            else:
+                self._write(update.reserve + update.paint)
+            self._flush()
+        except BaseException as error:
+            self._abort_frame(error, bottom, height)
+            raise
 
     def clear(self) -> None:
+        """Release the live rows and scrolling margins without removing widgets.
+
+        A later render can reserve space again. After a resize the old rows
+        may contain ordinary output, so only rows at a known height are erased.
+        """
         if self._finished or not self._is_terminal:
             return
 
-        if self._detach_phase is not _DetachPhase.INACTIVE:
-            self._detach_footer()
-            return
+        self._resume_cleanup()
+        if self._previous:
+            self._release(_terminal_size(self._stream))
 
-        if self._height == 0:
-            return
-
-        terminal_size = _terminal_size(self._stream)
-        if terminal_size is None or self._footprint_is_untrusted(terminal_size.lines):
-            self._detach_footer()
-            return
-
-        terminal_height = terminal_size.lines
-        footprint = self._height
-        recover_cursor = self._recovery_pending
-        self._recovery_pending = True
-        if not recover_cursor:
-            self._save_cursor()
-        self._clear_previous_footer(terminal_height, footprint)
-        if recover_cursor:
-            self._write(cursor_to(max(1, terminal_height - footprint)))
-        self._complete_detach()
+    def _release(self, size: Optional[os.terminal_size]) -> None:
+        height = self._footprint_terminal_height
+        bottom = None
+        if size is not None and size.lines == height:
+            bottom = size.lines - len(self._previous)
+        try:
+            self._write(release_commands(bottom))
+        except BaseException as error:
+            self._abort_frame(error, bottom, height)
+            raise
+        self._previous = []
+        self._footprint_terminal_height = None
+        self._pending_cleanup = ""
+        self._resume_cleanup()
 
     def finish(self) -> None:
+        """Release the terminal, optionally print all rows and restore the title.
+
+        Closing the footer leaves widget outcomes unchanged. Repeated calls
+        are safe. If cleanup failed, retrying completes pending work without
+        replaying a final snapshot that may have been partly written.
+        """
         if self._finished:
             return
         try:
             # Release the terminal before calling user code for the final view.
             self.clear()
-            if self._is_terminal and not self._clear_on_exit:
+            if self._is_terminal and self._final_output_due:
                 self._write_final_output()
         except BaseException as error:
             try:
@@ -226,66 +246,45 @@ class Footer:
             self._restore_title_if_needed()
         self._finished = True
 
-    def _clear_previous_footer(self, terminal_height: int, height: int) -> None:
-        if height == 0:
+    def _abort_frame(
+        self, error: BaseException, bottom: Optional[int], height: Optional[int]
+    ) -> None:
+        self._previous = []
+        self._footprint_terminal_height = None
+        self._pending_cleanup = recovery_commands(bottom, height)
+        try:
+            self._resume_cleanup()
+        except PresentationError as cleanup_error:
+            add_note(error, f"Footer frame cleanup also failed: {cleanup_error}")
+
+    def _resume_cleanup(self) -> None:
+        if self._pending_cleanup is None:
             return
-
-        footer_top = max(1, terminal_height - height + 1)
-        self._write(reset_scroll_region())
-        for row in range(footer_top, terminal_height + 1):
-            self._write(cursor_to(row))
-            self._write(clear_line())
-
-    def _footprint_is_untrusted(self, terminal_height: int) -> bool:
-        return self._height > 0 and self._footprint_terminal_height != terminal_height
-
-    def _save_cursor(self) -> None:
-        self._write(save_cursor())
-        self._detach_phase = _DetachPhase.RESTORE_BEFORE_RESTART
-
-    def _detach_footer(self) -> None:
-        self._footprint_terminal_height = None
-        self._recovery_pending = True
-
-        if self._detach_phase is _DetachPhase.RESTORE_BEFORE_RESTART:
-            self._write(restore_cursor())
-            self._detach_phase = _DetachPhase.INACTIVE
-
-        if self._detach_phase is _DetachPhase.INACTIVE:
-            self._save_cursor()
-        self._complete_detach()
-
-    def _complete_detach(self) -> None:
-        """Only advance a phase after its write succeeds, so cleanup can resume."""
-        if self._detach_phase is _DetachPhase.RESTORE_BEFORE_RESTART:
-            self._write(reset_scroll_region())
-            self._detach_phase = _DetachPhase.RESTORE_PENDING
-
-        if self._detach_phase is _DetachPhase.RESTORE_PENDING:
-            self._write(restore_cursor())
-            self._detach_phase = _DetachPhase.FLUSH_PENDING
-
+        if self._pending_cleanup:
+            self._write(self._pending_cleanup)
+            self._pending_cleanup = ""
         self._flush()
-        self._height = 0
-        self._footprint_terminal_height = None
-        self._recovery_pending = False
-        self._detach_phase = _DetachPhase.INACTIVE
+        self._pending_cleanup = None
 
     def _write(self, text: str) -> None:
         try:
-            _write_text(self._stream, text)
+            self._writer.write(text)
         except (OSError, ValueError) as error:
             raise PresentationError(f"terminal write failed: {error}") from error
 
     def _flush(self) -> None:
         try:
-            self._stream.flush()
+            self._writer.flush()
         except (OSError, ValueError) as error:
             raise PresentationError(f"terminal flush failed: {error}") from error
 
     @property
     def supports_live_rendering(self) -> bool:
-        """Whether live-output capability was detected at construction."""
+        """Whether the stream appeared interactive at construction.
+
+        This flag stays fixed. It cannot verify support for every ANSI command
+        or predict whether a later write will succeed.
+        """
 
         return self._is_terminal
 
@@ -304,40 +303,19 @@ class Footer:
         blocks = view_children(widgets, columns, self._style, self._animation_step)
         return [line for block in blocks for line in block]
 
-    def _fit_footer(
-        self,
-        lines: list[str],
-        terminal_height: int,
-        columns: int,
-    ) -> list[str]:
-        if terminal_height <= _MIN_NORMAL_OUTPUT_LINES:
-            return []
-
-        max_footer_height = terminal_height - _MIN_NORMAL_OUTPUT_LINES
-        if len(lines) <= max_footer_height:
-            return lines
-        return [
-            fit_text(
-                _LIVE_AREA_TOO_TALL_MESSAGE, columns, ellipsis=self._style.ellipsis
-            )
-        ]
-
     def _write_final_output(self) -> None:
-        if not self._final_output_started:
-            dimensions = _terminal_dimensions(self._stream)
-            columns = dimensions.columns or self._columns or _FALLBACK_TEXT_WIDTH
-            lines = self._view(columns)
-            if not lines:
-                return
+        dimensions = _terminal_dimensions(self._stream)
+        columns = dimensions.columns or self._columns or _FALLBACK_TEXT_WIDTH
+        lines = self._view(columns)
+        if not lines:
+            return
 
-            # A failed write may have emitted a prefix. Never replay the snapshot.
-            output = "\n" + "\n".join(lines) + "\n"
-            self._final_output_started = True
-            self._write(output)
-            self._final_output_flush_pending = True
-        if self._final_output_flush_pending:
-            self._flush()
-            self._final_output_flush_pending = False
+        # A failed write may have emitted a prefix. Never replay the snapshot.
+        output = "\n" + "\n".join(lines) + "\n"
+        self._final_output_due = False
+        self._write(output)
+        self._pending_cleanup = ""
+        self._resume_cleanup()
 
     def _restore_title_if_needed(self) -> None:
         if self._title_phase is _TitlePhase.INACTIVE:
@@ -348,7 +326,7 @@ class Footer:
             _TitlePhase.RESTORE_AMBIGUOUS,
         ):
             self._title_phase = _TitlePhase.RESTORE_AMBIGUOUS
-            self._write(restore_window_title())
+            self._write(RESTORE_WINDOW_TITLE)
             self._title_phase = _TitlePhase.RESTORE_FLUSH_PENDING
         self._flush()
         self._title_phase = _TitlePhase.INACTIVE
@@ -395,13 +373,16 @@ def _positive_int_env(name: str) -> int:
 def _stream_is_terminal(stream: TextIO) -> bool:
     if os.environ.get("TERM") == "dumb":
         return False
+    descriptor = _fileno(stream)
+    if descriptor is None:
+        return _stream_reports_terminal(stream)
     if sys.platform == "win32":
         return enable_windows_virtual_terminal(stream)
-
-    try:
-        return os.isatty(stream.fileno())
-    except (AttributeError, OSError, ValueError):
-        return _stream_reports_terminal(stream)
+    else:
+        try:
+            return os.isatty(descriptor)
+        except (OSError, ValueError):
+            return _stream_reports_terminal(stream)
 
 
 def _stream_reports_terminal(stream: TextIO) -> bool:

@@ -8,7 +8,7 @@ from typing import Literal, TypeVar
 
 import wcwidth
 
-from ansi_footer.ansi import reset_format
+from ansi_footer.ansi import RESET_FORMAT
 
 _SegmentT = TypeVar("_SegmentT", bound="Segment")
 _CONTROL_CODES: Literal["parse"] = "parse"
@@ -20,7 +20,7 @@ _SGR_PATTERN = r"(?:\033\[|\x9b)[0-9:;]*m"
 _SGR = re.compile(_SGR_PATTERN)
 _SGR_WRAPPER = re.compile(f"(?:{_SGR_PATTERN})*")
 _FULL_SGR_RESET = re.compile(r"(?:\033\[|\x9b)(?:0)?m")
-_SGR_RESET = reset_format()
+_SGR_RESET = RESET_FORMAT
 
 
 def _require_sgr_wrapper(value: str, *, name: str) -> None:

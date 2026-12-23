@@ -7,7 +7,7 @@ from typing import Optional, TypeVar
 import wcwidth
 
 from ansi_footer._validation import require_int
-from ansi_footer.ansi import reset_format
+from ansi_footer.ansi import RESET_FORMAT
 from ansi_footer.segment import Segment, cell_width
 
 Format = tuple[str, str]
@@ -176,7 +176,7 @@ class EtaStyle:
         )
 
 
-RESET = reset_format()
+RESET = RESET_FORMAT
 
 
 def fg_8bit(code: int) -> str:

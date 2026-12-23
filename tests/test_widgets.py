@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import ansi_footer
 import ansi_footer.widgets as widgets
-from ansi_footer.ansi import restore_window_title, save_window_title, window_title
+from ansi_footer.ansi import RESTORE_WINDOW_TITLE, SAVE_WINDOW_TITLE, window_title
 from ansi_footer import (
     ASCIIStyle,
     DarkStyle,
@@ -524,6 +524,7 @@ class StyleTests(TestCase):
                 "LightStyle",
                 "has_dark_background",
                 "PresentationError",
+                "auto_refresh",
                 "Progress",
                 "ProgressStyle",
                 "Status",
@@ -1354,8 +1355,8 @@ class AnsiTests(TestCase):
         self.assertEqual(window_title("A\033B\007C"), "\033]2;ABC\007")
 
     def test_title_stack_sequences_use_xterm_window_title_controls(self) -> None:
-        self.assertEqual(save_window_title(), "\033[22;2t")
-        self.assertEqual(restore_window_title(), "\033[23;2t")
+        self.assertEqual(SAVE_WINDOW_TITLE, "\033[22;2t")
+        self.assertEqual(RESTORE_WINDOW_TITLE, "\033[23;2t")
 
 
 class SlotTests(TestCase):

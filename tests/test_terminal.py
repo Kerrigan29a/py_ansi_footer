@@ -614,5 +614,10 @@ class TerminalTests(TestCase):
             (255, 255, 255),
         )
 
+    def test_parse_first_background_reply_amid_other_input(self) -> None:
+        for terminator in ("\007", "\033\\"):
+            reply = f"input\033]11;#123456{terminator}\033]11;#000000\007"
+            self.assertEqual(_parse_background_response(reply), (18, 52, 86))
+
     def test_parse_unknown_response_returns_none(self) -> None:
         self.assertIsNone(_parse_background_response("\033]10;rgb:ffff/ffff/ffff\007"))

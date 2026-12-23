@@ -1,21 +1,69 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Write complete frames to streams and forward byte sequences to descriptors."""
+
 import os
-from typing import TextIO
+from collections.abc import Callable
+from functools import partial
+from io import TextIOWrapper
+from threading import current_thread, main_thread
+from typing import Optional, TextIO, TypeVar
+
+_Chunk = TypeVar("_Chunk", str, bytes)
+
+
+def _fileno(stream: TextIO) -> Optional[int]:
+    try:
+        return stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+class StreamWriter:
+    """Write all of a frame, including any short writes from the stream."""
+
+    reserve_separately = True
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def _use_buffer(self) -> bool:
+        # TextIOWrapper is not thread-safe. Its binary buffer serializes
+        # writes. Respect custom streams' text interfaces.
+        return (
+            type(self._stream) is TextIOWrapper
+            and current_thread() is not main_thread()
+        )
+
+    def write(self, text: str) -> None:
+        if self._use_buffer():
+            data = text.replace("\n", os.linesep).encode(
+                self._stream.encoding, self._stream.errors or "strict"
+            )
+            _write_all(self._stream.buffer.write, data)
+        else:
+            _write_text(self._stream, text)
+
+    def flush(self) -> None:
+        if self._use_buffer():
+            self._stream.buffer.flush()
+        else:
+            self._stream.flush()
 
 
 def _write_text(stream: TextIO, text: str) -> None:
-    offset = 0
-    while offset < len(text):
-        written = stream.write(text[offset:])
-        offset += _validate_write_count(len(text) - offset, written)
+    _write_all(stream.write, text)
 
 
 def _write_bytes(file_descriptor: int, data: bytes) -> None:
+    _write_all(partial(os.write, file_descriptor), data)
+
+
+def _write_all(write: Callable[[_Chunk], int], data: _Chunk) -> None:
     offset = 0
     while offset < len(data):
-        written = os.write(file_descriptor, data[offset:])
+        written = write(data[offset:])
         offset += _validate_write_count(len(data) - offset, written)
 
 

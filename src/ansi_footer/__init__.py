@@ -1,12 +1,28 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-"""ANSI terminal live regions and progress widgets."""
+"""Show live status and progress below ordinary terminal output.
+
+Import the public API from `ansi_footer`. Add widgets to a `Footer`, update
+them as work proceeds and call `Footer.render()` between writes. Use
+`auto_refresh` when the work blocks for long periods. A redirected footer
+stays silent, so the same code works in a pipeline.
+
+    >>> from ansi_footer import ASCIIStyle, Progress
+    >>> bar = Progress(total=10, show_elapsed=False, show_eta=False)
+    >>> bar.advance(5)
+    >>> bar.view(16, ASCIIStyle())
+    ['#####.....  5/10']
+
+The application owns the work and records each task's outcome. Reaching a
+count or closing the footer leaves task state unchanged.
+"""
 
 __version__ = "0.5.0"
 
 from ansi_footer._errors import PresentationError
 from ansi_footer.footer import Footer
+from ansi_footer.refresh import auto_refresh
 from ansi_footer.style import (
     ASCIIStyle,
     DarkStyle,
@@ -20,7 +36,6 @@ from ansi_footer.style import (
 )
 from ansi_footer.segment import Segment
 from ansi_footer.terminal import has_dark_background
-from ansi_footer.widgets._state import StatusState
 from ansi_footer.widgets import (
     Group,
     GroupAll,
@@ -29,6 +44,7 @@ from ansi_footer.widgets import (
     Progress,
     Slot,
     Status,
+    StatusState,
     Text,
 )
 
@@ -47,6 +63,7 @@ __all__ = [
     "Progress",
     "ProgressStyle",
     "PresentationError",
+    "auto_refresh",
     "Slot",
     "Status",
     "StatusState",

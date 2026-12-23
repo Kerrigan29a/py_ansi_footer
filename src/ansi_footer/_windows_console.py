@@ -1,10 +1,52 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Detect native Windows consoles and submit complete frames to the host."""
+
 from typing import Any, Optional, TextIO
+
+from ansi_footer._errors import PresentationError
 
 _ENABLE_PROCESSED_OUTPUT = 0x0001
 _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+
+
+class WindowsConsoleWriter:
+    """Submit one complete VT frame to the native console host."""
+
+    reserve_separately = False
+
+    def __init__(self, stream: TextIO) -> None:
+        console = _console_api(stream)
+        if console is None:
+            raise PresentationError("Cannot access the Windows console")
+        ctypes, wintypes, kernel32, self._handle = console
+        self._ctypes = ctypes
+        self._write = kernel32.WriteConsoleW
+        self._write.argtypes = (
+            wintypes.HANDLE,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.LPDWORD,
+            wintypes.LPVOID,
+        )
+        self._write.restype = wintypes.BOOL
+
+    def write(self, text: str) -> None:
+        # ConHost holds its console lock for a WriteConsoleW request. Going
+        # through Python's buffered console stream can split a large frame.
+        units = len(text.encode("utf-16-le")) // 2
+        written = self._ctypes.c_uint32()
+        if not self._write(
+            self._handle, text, units, self._ctypes.byref(written), None
+        ):
+            raise self._ctypes.WinError(self._ctypes.get_last_error())
+        if written.value != units:
+            # Retrying the suffix would borrow the cursor across requests.
+            raise OSError(f"partial console frame ({written.value}/{units})")
+
+    def flush(self) -> None:
+        """WriteConsoleW sends output directly to the host without buffering."""
 
 
 def _import_windows_console_modules() -> Optional[tuple[Any, Any, Any]]:

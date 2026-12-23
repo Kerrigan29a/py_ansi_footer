@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Probe the terminal background on request, before interactive work starts."""
+
 import os
 import sys
 import time
@@ -27,33 +29,17 @@ def has_dark_background(
 ) -> bool:
     """Return whether the terminal reports a dark background.
 
-    The check sends an OSC 11 background-color query and briefly reads from the
-    terminal input for the response. It is opt-in terminal probing, not part of
-    Footer rendering.
+    Run this optional OSC 11 query before prompts, workers or rendering.
+    It briefly reads from `input_stream` (default `sys.stdin`) and writes to
+    `output_stream` (default `sys.stdout`). Choose the output stream that
+    will display the footer. The probe can consume pending keystrokes.
 
-    Call it at program startup, before starting worker threads, before
-    rendering with Footer, and before any code may read from stdin with
-    `input()` or similar APIs. Do not call it while another thread or prompt may
-    read from stdin.
-
-    By default the query reads from `sys.stdin` and writes to `sys.stdout`.
-    Pass the same output stream that Footer will render to when using a
-    different output stream.
-
-    On Windows, the selected input stream must resolve to a console input-buffer
-    handle because the underlying reader consumes process console input. A
-    non-console or unverifiable input stream returns `fallback` without sending
-    the query.
-
-    If the input or output stream is not interactive, the terminal does not
-    answer in time, or the response cannot be parsed, `fallback` is returned.
-    A zero timeout returns `fallback` without inspecting the streams or sending
-    a query. Unexpected errors propagate. On POSIX, failure to restore terminal
-    input mode also propagates because the terminal may remain in raw mode.
-    Pressing Ctrl-C during the probe raises `KeyboardInterrupt` after restoring
-    the terminal input mode.
+    Return `fallback` for non-interactive streams, an unrecognized reply or
+    a timeout in seconds. Zero skips the query and a negative timeout raises
+    `ValueError`. Windows requires a console input buffer. On POSIX, failure
+    to restore the input mode raises `PresentationError`. Ctrl-C propagates
+    as `KeyboardInterrupt` after cleanup.
     """
-
     if timeout < 0:
         raise ValueError("timeout must be non-negative")
     if timeout == 0:
@@ -89,18 +75,29 @@ def _read_background_response(
         if not is_windows_console_input(input_stream):
             return None
         return _read_windows_response(timeout, output)
-    return _read_posix_response(timeout, input_stream, output)
+    else:
+        return _read_posix_response(timeout, input_stream, output)
 
 
 def _parse_background_response(response: str) -> Optional[tuple[int, int, int]]:
-    marker = "\033]11;"
-    start = response.find(marker)
-    if start < 0:
+    """Extract the first OSC 11 color, terminated by BEL, ST or end of input."""
+    _, marker, payload = response.partition("\033]11;")
+    if not marker:
         return None
+    color = payload.partition("\007")[0].partition("\033\\")[0]
+    return parse_color(color)
 
-    start += len(marker)
-    end = _response_end(response, start)
-    return parse_color(response[start:end])
+
+def _posix_modules() -> Optional[tuple[ModuleType, ModuleType, ModuleType]]:
+    try:
+        import select
+        import termios
+        import tty
+    except ImportError:
+        return None
+    if not hasattr(select, "select"):
+        return None
+    return select, termios, tty
 
 
 def _read_posix_response(
@@ -108,16 +105,10 @@ def _read_posix_response(
     input_stream: TextIO,
     output: TextIO,
 ) -> Optional[str]:
-    try:
-        import select
-        import termios
-        import tty
-    except ImportError:
+    modules = _posix_modules()
+    if modules is None:
         return None
-
-    if not hasattr(select, "select"):
-        return None
-
+    select, termios, tty = modules
     terminal_errors = (termios.error, OSError, ValueError)
 
     try:
@@ -225,8 +216,7 @@ def _read_windows_response_characters(msvcrt: ModuleType, timeout: float) -> str
             if character == _CTRL_C_CHARACTER:
                 raise KeyboardInterrupt
             response.append(character)
-            text = "".join(response)
-            if character == "\007" or text.endswith("\033\\"):
+            if character == "\007" or response[-2:] == ["\033", "\\"]:
                 break
         else:
             time.sleep(min(remaining, 0.001))
@@ -239,17 +229,3 @@ def _streams_are_terminals(input_stream: TextIO, output: TextIO) -> bool:
         return os.isatty(input_stream.fileno()) and os.isatty(output.fileno())
     except (AttributeError, OSError, ValueError):
         return False
-
-
-def _response_end(response: str, start: int) -> int:
-    terminators = [
-        index
-        for index in (
-            response.find("\007", start),
-            response.find("\033\\", start),
-        )
-        if index >= 0
-    ]
-    if not terminators:
-        return len(response)
-    return min(terminators)

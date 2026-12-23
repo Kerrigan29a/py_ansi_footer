@@ -1,39 +1,46 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-"""Replace widgets within one stable slot during a sequential pipeline."""
+"""Grow a backup tree as each stage starts, even during blocking calls."""
 
-import time
+from ansi_footer import Footer, GroupAll, Progress, Status, Style, auto_refresh
 
-from ansi_footer import Footer, Group, Progress, Slot, Status
-
-from _style_argument import parse_style_argument
+from _demo import parse_style_argument, pause
 
 
-def main() -> None:
-    style = parse_style_argument("Run a dynamic sequential pipeline.")
+def discover_files() -> int:
+    """Simulate a blocking directory listing with no progress callback."""
+    pause(0.8)
+    print("Skipping excluded directory .cache/")
+    pause(0.8)
+    return 10
 
-    with Footer(clear_on_exit=False, style=style) as footer:
-        pipeline = footer.add(Group("Pipeline"))
-        operation = pipeline.add(Slot())
 
-        discovery = operation.set(Status("Discovering files"))
-        footer.render()
-        time.sleep(0.5)
-        discovery.finish_as_success()
-        print("Discovered 10 files")
+def demo(style: Style) -> None:
+    with Footer(style=style, clear_on_exit=False) as footer:
+        backup = footer.add(GroupAll("Local backup"))
+        scan = backup.add(Status("Scanning source", show_elapsed=False))
 
-        transfer = operation.set(Progress(label="Transferring", total=10, unit="files"))
-        for _ in range(transfer.total):
-            time.sleep(0.15)
-            transfer.advance()
-            footer.render()
+        with auto_refresh(footer):
+            count = discover_files()
+            scan.update(f"Found {count} files")
+            scan.finish_as_success()
 
-        transfer.finish_as_success()
-        operation.clear()
-        pipeline.update("Pipeline complete")
-        pipeline.finish_as_success()
+            copy = backup.add(
+                Progress(label="Copy", total=count, unit="files", show_eta=False)
+            )
+            for _ in range(count):
+                pause(0.2)
+                copy.advance()
+            copy.finish_as_success()
+
+            verify = backup.add(Status("Verifying backup", show_elapsed=False))
+            pause(1)
+            verify.update("Checksums match")
+            verify.finish_as_success()
+
+        backup.finish()
 
 
 if __name__ == "__main__":
-    main()
+    demo(parse_style_argument(__doc__))
