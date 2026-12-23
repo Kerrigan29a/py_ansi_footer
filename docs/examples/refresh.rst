@@ -1,0 +1,113 @@
+Keeping the display moving
+==========================
+
+.. currentmodule:: ansi_footer
+
+Who gets control while work is in progress? A program that waits for
+futures can draw each time the wait returns. A program inside one blocking
+call needs another way to keep the timer moving.
+
+.. _examples/thread_pool.py:
+
+Drawing while waiting for a thread pool
+---------------------------------------
+
+The worker accepts a callback. It only needs to know when another MiB
+has arrived, so the same function can run with or without a terminal.
+
+.. literalinclude:: ../../examples/thread_pool.py
+   :language: python
+   :caption: `python examples/thread_pool.py` · :download:`Full script <../../examples/thread_pool.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: download
+
+**Give each worker its own bar.** The calling thread builds the tree and
+passes the bound :meth:`Progress.advance` method to the pool. The dictionary
+connects each future to the row that will eventually record its outcome.
+
+.. literalinclude:: ../../examples/thread_pool.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: files =
+   :end-at: jobs[future] =
+   :dedent:
+
+The group shows the longest known remaining time. Its individual bars
+can hide their timers and still contribute estimates to the group.
+
+**Refresh even when nothing finishes.** An empty `done` set is normal.
+The wait timed out and the next iteration can immediately draw a new frame.
+The calling thread handles both :meth:`Footer.render` and `print()`.
+
+.. literalinclude:: ../../examples/thread_pool.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: pending = set(jobs)
+   :end-at: bar.finish_as_failure()
+   :dedent:
+
+**Record the result before propagating errors.** On leaving the pool,
+every row has an outcome. :meth:`GroupAll.finish` can now record the group
+result. A failed future then raises its original exception in the caller.
+
+.. literalinclude:: ../../examples/thread_pool.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: group.finish()
+   :dedent:
+
+.. _examples/dynamic_pipeline.py:
+
+Refreshing during a blocking call
+---------------------------------
+
+The backup example starts with an existing directory scan. The function
+has no callback, takes time and writes a message to standard output.
+
+.. literalinclude:: ../../examples/dynamic_pipeline.py
+   :language: python
+   :caption: `python examples/dynamic_pipeline.py` · :download:`Full script <../../examples/dynamic_pipeline.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: discover_files
+
+**Start with what is known.** Create the backup and its scan status.
+The call to `discover_files()` stays on the calling thread. Inside
+:func:`auto_refresh`, a timer draws the footer while the call is blocked.
+Watch where the message about the excluded directory appears.
+
+.. literalinclude:: ../../examples/dynamic_pipeline.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: with Footer
+   :end-at: scan.finish_as_success()
+   :dedent:
+
+**Grow the tree as information arrives.** Once the scan returns a count,
+append a copy bar and then a verification row. Both remain in the same
+refresh block. They can update the widgets without calling `render()`.
+
+.. literalinclude:: ../../examples/dynamic_pipeline.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: copy = backup.add
+   :end-at: verify.finish_as_success()
+   :dedent:
+
+**Close the group after the timer stops.** Exiting the refresh block waits
+for the last draw. The caller still owns the open footer and records the
+backup outcome before the final snapshot.
+
+.. literalinclude:: ../../examples/dynamic_pipeline.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: backup.finish()
+   :dedent:
+
+For the limits of concurrent output on different terminals, see
+:ref:`index:Sharing a terminal` in the user guide.

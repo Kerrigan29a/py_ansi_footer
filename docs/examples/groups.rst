@@ -1,0 +1,91 @@
+Task trees and outcomes
+=======================
+
+.. currentmodule:: ansi_footer
+
+Decide who knows whether a group has succeeded. An installer may tolerate
+an optional failure. A release check may demand every step. A downloader
+may need only one working mirror.
+
+.. _examples/group.py:
+
+Allowing an optional failure
+----------------------------
+
+The installation contains a package and an optional cache. The package
+can finish once the download and verification have succeeded.
+
+.. literalinclude:: ../../examples/group.py
+   :language: python
+   :caption: `python examples/group.py` · :download:`Full script <../../examples/group.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+   :end-at: archive.finish_as_success()
+
+The cache is a sibling of the package. Its failure changes the installation
+message, but the application can still mark the outer :class:`Group`
+successful. Both outcomes remain visible in the tree.
+
+.. literalinclude:: ../../examples/group.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: cache = install.add
+   :dedent:
+
+.. _examples/group_all.py:
+
+Requiring every check
+---------------------
+
+Use :class:`GroupAll` to make the failed documentation check decisive.
+The unit tests finish last. Call :meth:`GroupAll.finish` once all three
+checks have recorded their outcomes.
+
+.. literalinclude:: ../../examples/group_all.py
+   :language: python
+   :caption: `python examples/group_all.py` · :download:`Full script <../../examples/group_all.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+
+The final task succeeds and the group fails. The order in which the checks
+finish has no effect on the verdict.
+
+.. _examples/group_any.py:
+
+Accepting one working mirror
+----------------------------
+
+A successful nearby mirror satisfies the rule for :class:`GroupAny`.
+The application still has to stop or await the outstanding fallback.
+Observe the time between the first success and the group outcome.
+
+.. literalinclude:: ../../examples/group_any.py
+   :language: python
+   :caption: `python examples/group_any.py` · :download:`Full script <../../examples/group_any.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+
+Calling :meth:`GroupAny.finish` while the fallback is running would raise
+`RuntimeError`. The widget has no knowledge of how to cancel real network
+operations.
+
+.. _examples/compact_tree.py:
+
+Fitting a tree into a short terminal
+------------------------------------
+
+Run the next script in a short terminal, then increase its height during
+the scan. All file rows exist from the beginning. Keep updating them even
+when only the summary of hidden rows is visible.
+
+.. literalinclude:: ../../examples/compact_tree.py
+   :language: python
+   :caption: `python examples/compact_tree.py` · :download:`Full script <../../examples/compact_tree.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+
+The count near the top advances even when the file being updated is hidden.
+The default `clear_on_exit=True` releases the live tree. The final `print()`
+leaves one ordinary line in the scrollback. See :ref:`DESIGN:Restoring the
+terminal` for the rules about scrolling margins and resizing.

@@ -1,5 +1,15 @@
 # ansi-footer
 
+> **⚠️ WARNING!** This code may contain traces of banana.
+>
+> A team of minions wrote it under the strict supervision of their favorite
+> villain.
+> Their contract guarantees fair pay, afternoon naps, and unlimited
+> organic bananas.
+>
+> If *minion-assisted development* isn't your vibe, no hard feelings.
+> Take a banana for the road. 🍌
+
 `ansi-footer` is a Python 3.9+ library that keeps status lines and progress
 bars at the bottom of an interactive terminal. Ordinary `print()` output
 scrolls above them. Redirect the stream to a file or pipe and the footer
@@ -13,8 +23,9 @@ import time
 from ansi_footer import Footer, Progress
 
 with Footer(clear_on_exit=False) as footer:
-    progress = footer.add(Progress(label="Downloading", total=100))
-    for _ in range(progress.total):
+    size = 100
+    progress = footer.add(Progress(label="Downloading", total=size))
+    for _ in range(size):
         time.sleep(0.03)
         progress.advance()
         footer.render()
@@ -27,14 +38,44 @@ removes the live area on exit. With `False`, the footer also prints a final
 snapshot, including the success marker in this example. Closing the footer
 leaves widget states unchanged.
 
-The source distribution includes three demos. Run them from the source
-directory in an interactive terminal.
+If one step can take seconds, see [Threading and output](#threading-and-output)
+for examples with an existing thread pool and with a single blocking call.
+
+## Try the widgets
+
+Run the gallery in an interactive terminal from the checkout or unpacked
+source distribution. Each demo leaves its final state on screen.
 
 ```console
-python examples/simple.py
-python examples/dynamic_pipeline.py
-python examples/thread_pool.py --style ascii
+python examples
 ```
+
+To focus on one widget, run its file directly.
+
+| Widget | Command | What to watch |
+| --- | --- | --- |
+| `Text` | `python examples/text.py` | A shorter message replaces a longer one. |
+| `Status` | `python examples/status.py` | Three tasks end in success, failure and interruption. |
+| `Progress` | `python examples/progress.py` | A new transfer and a resumed transfer have equal work left. |
+| `Subtotals` | `python examples/subtotals.py` | Passed, skipped and failed tests share one bar. |
+| `Slot` | `python examples/slot.py` | A spinner, a bar and a summary share one position. |
+| `Group` | `python examples/group.py` | An optional cache failure leaves the installation successful. |
+| `GroupAll` | `python examples/group_all.py` | One failed check fails the whole group. |
+| `GroupAny` | `python examples/group_any.py` | One mirror succeeds and the application stops the remaining check. |
+
+Run the following examples separately to try specific behaviors.
+
+- `python examples/unknown_total.py` turns a count into a bar when a
+  manifest arrives.
+- `python examples/rate.py` compares the average speed of two transfers.
+- `python examples/outcomes.py` moves failed files into the verified
+  subtotal when a retry succeeds.
+- `python examples/compact_tree.py` shows how a tree fits a short terminal.
+  Resize the window during the file check.
+- `python examples/dynamic_pipeline.py` builds a backup tree one stage at a
+  time. `auto_refresh` keeps it moving while a blocking scan prints a message.
+- `python examples/thread_pool.py` uses the pool's wait loop to render three
+  downloads. The group shows a single ETA for the whole batch.
 
 The demos accept `auto`, `default`, `ascii`, `dark` or `light` for `--style`.
 Only `auto`, the default for the demos, queries the terminal background.
@@ -46,7 +87,8 @@ Import the following names from `ansi_footer`.
 | Purpose | Names |
 | --- | --- |
 | Display and terminal | `Footer`, `PresentationError`, `has_dark_background` |
-| Content | `Text`, `Status`, `StatusState`, `Progress`, `Segment` |
+| Periodic rendering | `auto_refresh` |
+| Content | `Text`, `Status`, `StatusState`, `Progress`, `Subtotals`, `Segment` |
 | Composition | `Slot`, `Group`, `GroupAll`, `GroupAny`, `GroupEtaMode` |
 | Styles | `Style`, `DEFAULT_STYLE`, `ASCIIStyle`, `DarkStyle`, `LightStyle` |
 | Style components | `StatusStyle`, `ProgressStyle`, `TreeStyle`, `EtaStyle` |
@@ -80,7 +122,7 @@ Each child controls its own display.
 
 ### Progress
 
-Use `Progress` when you know the total. `update()` sets the absolute count
+Use `Progress` to count units of work. `update()` sets the absolute count
 and `advance()` adds to it. You can also inspect a row without a terminal.
 
 ```python
@@ -94,18 +136,24 @@ bar.advance(5)
 bar.finish_as_success()
 ```
 
-- `total` must be positive. `current` defaults to zero and must stay between
-  zero and `total`, inclusive.
+- `total` is a positive integer or `None`. `current` defaults to zero, must be
+  non-negative and cannot exceed a known total.
 - `advance(amount=1)` accepts zero or a positive increment within that range.
 - Counts must be plain integers. Invalid types, including booleans, raise
   `TypeError`. Out-of-range values raise `ValueError`.
 - Reaching the total leaves the task running. Finishing records an outcome
   and preserves the current count, even after a partial transfer.
 
+If the total is unknown, start with `Progress(total=None)`. The row shows
+the count and unit, with optional speed and elapsed time. Call
+`set_total(n)` once while running to add a bar and enable the ETA. The
+count and timer carry over. The total must cover all completed work. You
+can also finish without ever supplying a total.
+
 Progress bars in the same footer or group start and end in the same
 columns. Labels are left-aligned and can carry a status marker. The widest
-total sets the space for the counts. Optional units, percentages and
-timers share columns too. Each nested group lays out its own bars.
+total sets the space for the counts. Optional units, percentages, speeds
+and timers share columns too. Each nested group lays out its own bars.
 
 ```text
 ├ ✓ Index   ━━━━━━━━━━━━━━━━ 20/20 00:00:01
@@ -117,16 +165,61 @@ Set `show_percent=True` to include a percentage. It reaches 100% only at
 the total. On narrow terminals the label and unit can be shortened.
 The ratio, percentage and time values appear in full or are omitted.
 
-Elapsed time starts at construction, so create the bar when work begins.
-The remaining-time estimate uses elapsed monotonic time and the current
-count. An unknown ETA appears as `--:--:--`. A known ETA rounds up to whole
-seconds. The ETA follows elapsed time at the right edge. When space is
-tight, the ETA disappears first.
+Elapsed time starts at construction. When resuming a transfer, pass the
+amount already complete as `current`. For example, a bar that starts at 40
+of 100 and reaches 50 in ten seconds estimates 50 seconds remaining.
+The ETA stays unknown (`--:--:--`) until both elapsed time and net progress
+are positive. A known ETA rounds up to whole seconds. It follows elapsed
+time at the right edge. When space is tight, the ETA disappears before
+elapsed time.
+
+Pass `show_rate=True` to show the average speed since the bar was created.
+A bar with `unit="MiB"` reports MiB/s. The initial count is excluded.
+The speed stays unknown until the first measured advance. It freezes on
+finish and is the first column omitted in a narrow terminal.
 
 At the total, `eta_seconds()` returns zero until the bar finishes. After
 any outcome it returns `None`. The ETA disappears while the bar and elapsed
 time stay in place. Passing `show_eta=False` hides the estimate on this
 row while allowing a parent group to query it.
+
+### Subtotals
+
+Use `Subtotals` for mutually exclusive categories. Each marker supplies the
+symbol in the legend and the color of its section of the bar. The rest of
+the bar represents work still pending.
+
+```python
+from ansi_footer import DarkStyle, Footer, Subtotals
+
+style = DarkStyle()
+categories = {
+    "passed": style.status.success,
+    "skipped": style.status.interrupted,
+    "failed": style.status.failure,
+}
+with Footer(style=style, clear_on_exit=False) as footer:
+    tests = footer.add(Subtotals(total=12, categories=categories))
+    tests.advance("passed", 8)
+    tests.advance("skipped", 2)
+    tests.advance("failed", 2)
+    footer.render()
+    tests.move("failed", "passed")
+    assert tests.current == 12
+    assert tests.counts == {"passed": 9, "skipped": 2, "failed": 1}
+```
+
+Provide one or more category names in display order. Markers can be plain
+text or formatted `Segment` instances. The counts stay readable without
+color. On narrow screens the bar disappears first, then the legend gives
+way to the overall count.
+
+`advance(category, amount=1)` counts new items. `move(source, target, amount=1)`
+reclassifies items already counted. Totals and amounts must be non-negative
+integers. Counts cannot exceed the total or drop below zero. Your program
+tracks item identities and decides when a retry changes the result.
+`counts` returns a snapshot. Like `Text`, this widget has no finish operation
+and does not contribute a task state to a group.
 
 ### Slots
 
@@ -143,7 +236,7 @@ with Footer() as footer:
     scan.finish_as_success()
 
     copy = stage.set(Progress(label="Copying", total=3))
-    for _ in range(copy.total):
+    for _ in range(3):
         copy.advance()
         footer.render()
     copy.finish_as_success()
@@ -238,6 +331,113 @@ when reading its state.
 
 ## Threading and output
 
+Use one footer per terminal. If your program already has a loop that wakes
+regularly, call `render()` there and print between frames. If a call can
+block for seconds, wrap the existing code in `with auto_refresh(footer):`.
+The work stays on the calling thread.
+
+### With an existing thread pool
+
+If you already submit work to a pool, refresh while waiting for results.
+The timeout keeps the spinner and elapsed time moving between completions.
+Here the caller prints each result between frames, so the messages and
+the footer have a single writer.
+
+```python
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from time import sleep
+
+from ansi_footer import Footer, Progress
+
+
+def download(name):
+    sleep(1)
+    return name
+
+
+files = ["Index", "Images", "Archive"]
+with Footer(clear_on_exit=False) as footer:
+    bar = footer.add(Progress(label="Downloads", total=len(files)))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = {pool.submit(download, name) for name in files}
+        while pending:
+            footer.render()
+            done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+            for job in done:
+                name = job.result()
+                bar.advance()
+                print(f"Downloaded {name}")
+    bar.finish_as_success()
+```
+
+In `examples/thread_pool.py`, each worker updates its own bar through a
+callback. The main thread handles all terminal output. It records each
+outcome before propagating a worker exception.
+
+### One blocking call without a pool
+
+A slow directory listing can take several seconds without reporting any
+progress. The listing runs on the calling thread and can print as usual.
+
+```python
+from time import sleep
+
+from ansi_footer import Footer, Status, auto_refresh
+
+
+def discover_files():
+    sleep(1)
+    print("Scanning subdirectories")
+    sleep(1)
+    return 10
+
+
+with Footer(clear_on_exit=False) as footer:
+    scan = footer.add(Status("Discovering files"))
+    with auto_refresh(footer):
+        count = discover_files()
+    scan.finish_as_success()
+    print(f"Discovered {count} files")
+```
+
+In `examples/dynamic_pipeline.py`, one `auto_refresh` block covers the
+scan, copy and verification stages. The copy bar appears once the scan
+has supplied a file count.
+
+`auto_refresh(footer, interval=0.1)` draws once on entry, then waits the
+specified number of seconds between draws. Use a positive interval.
+A redirected footer stays silent and starts no threads.
+
+Update widgets inside the block. Leave `render()`, `clear()`, title changes
+and `finish()` to the code outside it. Exiting stops the timer and waits for
+any draw in progress. The footer stays open. If a background operation
+fails, the error surfaces on exit. If the work also fails, its exception
+carries a note about the display error.
+
+### Sharing a terminal
+
+`auto_refresh` leaves Python's streams and their methods in place. You can
+keep using `print()`, existing loggers, `os.write()` and child processes.
+Files, pipes and standard input keep their destinations.
+
+- **Windows consoles with virtual terminal processing** receive each complete
+  update in one native console write. Standard descriptors stay in place.
+- **POSIX terminals with PTY support**, including macOS and Linux, temporarily
+  route descriptors 1 and 2 that share the footer's terminal through a
+  pseudoterminal. This affects **all threads** and children that inherit
+  those descriptors. A reader forwards output between frames. A partial line
+  appears immediately and pauses redraws until a newline arrives. On exit,
+  the helper drains pending output and restores the original descriptors.
+  Earlier descriptor copies and direct writes to `/dev/tty` bypass the reader.
+
+Wait for writers and children to finish before leaving the block. Concurrent
+application writers can still interleave with each other. On other live
+streams the timer runs, but the application must coordinate concurrent
+output. Use manual rendering for interactive prompts, programs that control
+the cursor or code that needs the original terminal device.
+
+### Sharing widgets
+
 Workers can update built-in widgets while another thread renders. Each
 widget reads its own state under a lock. A group selects slot occupants
 once per view, so its header estimate and child rows refer to the same
@@ -247,12 +447,6 @@ shared between threads is responsible for synchronizing its own data.
 A slot releases its lock before calling its child's `view()`. A concurrent
 `set()` or `clear()` can return while the previous occupant is still being
 drawn. The next view uses the new selection.
-
-Keep footer operations and `print()` on one coordinator thread or serialize
-them with a shared application lock. In `examples/thread_pool.py`, workers
-report progress through a callback and the main thread handles terminal
-output and the result of each future. The group header shows how many
-downloads remain and leaves the window title alone.
 
 ## Styles and animation
 
@@ -374,21 +568,35 @@ because the terminal may still be in raw mode. Unexpected errors propagate.
 to keep a live area below ordinary output. Rendering never reads stdin
 or queries the cursor position.
 
+At a steady size, only changed rows are redrawn. Identical frames issue no
+terminal commands. On terminals that support
+[synchronized output](https://ghostty.org/docs/help/synchronized-output),
+the updated rows and restored cursor appear together. The footer leaves
+cursor visibility unchanged.
+
 `Footer.supports_live_rendering` records the capability detected at
 construction. It stays fixed even after a failure or after `finish()`.
 A non-interactive stream or `TERM=dumb` disables live output, title changes
 and the final snapshot. On Windows, `Footer` tries to enable virtual terminal
-processing with `GetConsoleMode` and `SetConsoleMode`.
+processing with `GetConsoleMode` and `SetConsoleMode`. The terminal needs
+cursor positioning, save and restore, erasing and scrolling margins.
+Support for colored text alone is insufficient.
+
+A custom terminal stream without a file descriptor can report `isatty()`
+and supply its dimensions via `COLUMNS` and `LINES`.
 
 Live rendering needs a positive width and height. Positive `COLUMNS` and
 `LINES` values take precedence independently over the stream's dimensions.
 `Footer.columns` starts at zero and records the last successful render width.
 A skipped or failed render leaves that value unchanged.
 
-The first draw and changes in footer height make room by scrolling, then
-place the cursor on the last row above the footer. If fewer than two rows
-would remain for ordinary output, the footer shows a one-line warning.
-A terminal with two rows or fewer hides the footer.
+The first draw and a growing footer make room by scrolling. A shrinking
+footer releases its extra rows. After a height change, the cursor sits on
+the last row above the footer. If fewer than two rows
+would remain for ordinary output, the footer keeps the leading rows and
+summarizes the hidden rows on the last line. With just one available line,
+only the row count is shown. A terminal with two rows or fewer hides the
+footer. With `clear_on_exit=False`, the final snapshot contains all rows.
 
 ### Resizing and cleanup
 

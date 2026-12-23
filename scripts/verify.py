@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("src", "tests", "examples", "scripts")
+TARGETS = ("src", "tests", "examples", "scripts", "docs")
 EXAMPLES = ROOT / "examples"
 
 

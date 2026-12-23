@@ -4,6 +4,23 @@ The application decides when to run work and refresh the display. Widgets
 describe the work. [`Footer`](src/ansi_footer/footer.py) reserves rows at
 the bottom of the terminal so ordinary `print()` output can scroll above them.
 
+## Where state changes
+
+The renderer separates terminal effects from layout decisions. Each stage
+passes ordinary values to the next. The boundary matters when printing and
+rendering compete for the same cursor.
+
+| Stage | Responsibility |
+| --- | --- |
+| Sample | Widgets read their own mutable state and [clock](src/ansi_footer/widgets/_elapsed.py) under a lock. A custom view can run application code. |
+| Lay out | [Bar layout](src/ansi_footer/widgets/_bars.py) takes snapshots, a style and a cell budget. A frame's measurements expire with the frame. |
+| Plan | The [frame functions](src/ansi_footer/_frame.py) take rows and geometry and return the commands for reservation, painting or cleanup. They have no stream, timer or locks. |
+| Write | [Footer](src/ansi_footer/footer.py) submits the commands, tracks which rows are safe to erase after a partial write and remembers the frame only after a successful flush. |
+
+This keeps layout and comparison outside the output lock. The relay can
+forward a log line while the renderer measures a tree. The renderer checks
+for an unfinished line again under the lock before borrowing the cursor.
+
 ## Updates and rendering
 
 In the [parallel download example](examples/thread_pool.py), workers call
@@ -12,9 +29,79 @@ and records the outcome of each future. Many updates can happen between two
 frames. This lets the application set the refresh rate independently of how
 fast the workers run.
 
-Each built-in widget locks its own state. The terminal has a single cursor
-and one set of scrolling margins, so the application serializes footer
-operations and ordinary output on one thread or under a shared lock.
+For a blocking call, [`auto_refresh`](src/ansi_footer/refresh.py) leaves the
+work on the calling thread. The application keeps its call stack, context
+variables and normal handling of return values, exceptions and Ctrl-C.
+The helper draws once on entry. On a live terminal a timer thread
+then waits on an event between renders. Leaving the block signals the
+event and joins the timer before returning the terminal to the caller.
+Redirected footers stay silent and start no threads.
+
+An initial render failure prevents entry. A later failure stops the timer
+and is reported when the block exits. If the application also fails, its
+exception carries a note about the display failure. The application keeps
+the footer open across stages and chooses the outcome of each widget.
+
+## Sharing the terminal
+
+The terminal has one cursor and one set of scrolling margins. A single
+renderer owns them. Each built-in widget locks its own state, so application
+threads can update widgets while the renderer takes a snapshot. All widget
+views finish before the first cursor movement. Even a slow custom view
+leaves the terminal available for ordinary output.
+
+Manual rendering requires the application to print between frames. In
+automatic mode the caller can be deep inside a library that writes to
+either standard stream. A lock inside `Footer` alone cannot stop those
+writes. Python's [binary stream locks](https://docs.python.org/3/library/io.html#multi-threading)
+protect individual objects. [Replacing `sys.stdout`](https://docs.python.org/3/library/contextlib.html#contextlib.redirect_stdout)
+also misses saved references, direct descriptor writes and subprocesses.
+
+The unit of work is the sequence that borrows and returns the cursor.
+Two application writes can still interleave with each other. On custom
+streams or systems without either mechanism below, the timer can still
+run but the application must coordinate other writers.
+
+### Windows console
+
+The [native writer](src/ansi_footer/_windows_console.py) sends the entire
+update to [`WriteConsoleW`](https://learn.microsoft.com/en-us/windows/console/writeconsole)
+in one request, counting UTF-16 code units. This includes any scroll needed
+to reserve rows. [CPython's console writer](https://github.com/python/cpython/blob/3.14/Modules/_io/winconsoleio.c#L1096-L1140)
+can split a large string into several requests. A timer using that path
+could leave the cursor inside the footer between requests.
+
+[Microsoft's console host](https://github.com/microsoft/terminal/blob/main/src/host/_stream.cpp#L699-L721)
+holds its console lock while processing a request. This is a property of
+that implementation. ANSI itself provides no exclusion between writers.
+The application keeps its original console handles and streams. A short
+native write triggers recovery because sending the remainder separately
+would leave a gap for other output.
+
+### POSIX pseudoterminal
+
+The [output relay](src/ansi_footer/_relay.py) works at the same level as
+[pytest's descriptor capture](https://docs.pytest.org/en/stable/how-to/capture-stdout-stderr.html).
+It saves descriptors 1 and 2 when they share the footer's device and
+temporarily points them at one [pseudoterminal](https://docs.python.org/3/library/os.html#os.openpty).
+This keeps `isatty()` true and gives both streams one output queue. The
+relay copies the terminal size on each tick. Only the real terminal
+performs newline conversion.
+
+The reader and renderer share one lock. The reader forwards bytes to the
+original terminal and marks unfinished lines. The renderer waits for a
+line boundary and holds the lock from the start of a frame through cursor
+restoration and flush, including any short writes. The reader can drain
+the queue during widget views, even if a view waits for a worker that is
+printing more than the queue can hold. A native call holding the GIL can
+delay both threads.
+
+On exit the timer stops, application buffers flush, and the original
+descriptors and inheritance flags are restored. A separate pipe wakes the
+reader to drain the queue and exit. Closing a failed reader's end of the
+pseudoterminal releases blocked writers. Writers must finish inside the
+block. Earlier descriptor copies and direct access to `/dev/tty` bypass
+this process-wide routing.
 
 ## Laying out a frame
 
@@ -28,18 +115,34 @@ rows. Containers forward the same step to their children so a newly added
 spinner can join an animation already in progress.
 
 In an 80-column terminal, a group with a two-cell tree prefix gives its
-children 78 columns. The [footer and group layout](src/ansi_footer/widgets/_layout.py)
-takes one snapshot of each built-in [progress bar](src/ansi_footer/widgets/progress.py)
-in that list. It measures the label, counts, unit, percentage and timers
-across the rows, then gives every bar the same remaining width. Custom
-widgets supply their own rows. Nested groups have independent columns.
+children 78 columns. The [container](src/ansi_footer/widgets/_layout.py)
+takes one row snapshot of each built-in [progress bar](src/ansi_footer/widgets/progress.py)
+in that list. It measures the label, counts, unit, percentage, rate and
+timers across the rows, then gives every bar the same remaining width.
+Subclasses that override `view()` control their own layout.
+Counters with an unknown total occupy their own row and start sharing
+columns once the total is set. Nested groups lay out their bars independently.
 
-When bars share a row layout, the label column takes at most half the
-available width. The ETA occupies the last column after elapsed time.
+The shared label column is capped at half the available width, with room
+for at least the widest marker and its separator. The ETA comes last,
+after elapsed time.
 Finishing removes the estimate from the output while keeping its width
-in the calculation. A narrow display drops the ETA before elapsed time.
+in the calculation. A narrow display drops the optional rate first, then
+the ETA and finally elapsed time.
 The next frame measures the current widgets again, so a resize or slot
 replacement needs no cached widths.
+
+Every bar uses `ProgressStyle.head` where a thick stroke meets the thin
+track. The head replaces one filled cell and keeps the bar the same width.
+The Unicode styles draw `━╸─` at this boundary.
+A color change within the filled stroke keeps the line continuous.
+
+[Subtotals](src/ansi_footer/widgets/subtotals.py) keeps one count per
+category. A move changes both counts under the same lock. Rendering uses
+one snapshot for the legend, total and bar. Both bars use the same
+calculation for the filled cells, head and empty track. Rounding the
+cumulative boundaries keeps adjacent colors together. Only the last
+nonempty category draws the head while work remains.
 
 [Segments](src/ansi_footer/segment.py) separate text from SGR formatting.
 The layout code uses `wcwidth` to measure cells and clip at grapheme boundaries.
@@ -47,8 +150,33 @@ The layout code uses `wcwidth` to measure cells and clip at grapheme boundaries.
 markers or tree prefixes so animation and nesting keep text aligned.
 
 Height is a decision for the whole frame. Once the views return, `Footer`
-counts their rows. It keeps two rows available for ordinary output, replacing
-an oversized footer with a one-line warning or hiding it if space is tighter.
+counts their rows. It leaves two rows available for ordinary output. If
+the tree overflows, the last available row reports how many rows are hidden.
+The count includes every hidden line of a multiline widget. The renderer
+preserves the original order and never interprets a widget's text or ANSI
+formatting to decide which rows to show.
+
+## Painting a frame
+
+The renderer compares complete row strings, including their formatting,
+with the last successfully flushed frame. With the same geometry, an
+unchanged row costs no terminal output. A changed row is overwritten in
+place. Erasing from the cursor to the end removes any old suffix. A row
+that fills the width skips that erase because the cursor can still be on
+the final character.
+
+The first frame reserves space. Growing the tree scrolls only enough for
+the additional rows and a normal output line. On streams that can split a
+frame, the renderer writes the reservation separately. This lets cleanup
+distinguish confirmed rows from possible application output after an
+interruption. Shrinking the tree clears the rows returned to the application.
+Changes in dimensions invalidate the comparison.
+
+The renderer brackets a frame with [synchronized output](https://contour-terminal.org/vt-extensions/synchronized-output/)
+so supporting terminals present it after the cursor has returned. At a
+steady size all changed rows go into one write. Terminals that ignore
+the synchronized update commands still benefit from incremental drawing.
+Coordination with other writers is independent of synchronized output.
 
 ## Group membership and concurrency
 
@@ -63,6 +191,14 @@ A's count may advance between the estimate and its row because each child
 supplies its own snapshot when read.
 
 ## Finishing work
+
+The timer and progress measurement start together. Learning the total
+later preserves the observations already made. For a resumed transfer,
+the initial count contributes to the fraction complete. The ETA uses the
+net increase since construction to measure speed and the current count to
+compute the remaining work. Both the row and its parent use the same
+calculation. A correction at or below the initial count leaves the estimate
+unknown until progress exceeds that count again.
 
 A download can reach its byte count and then fail verification. Reaching
 the total therefore leaves a progress bar running. Recording the
@@ -85,8 +221,12 @@ over interruption.
 Only the application knows which tasks run in parallel. With
 `GroupEtaMode.PARALLEL`, running children with known estimates contribute
 to the ETA. Once all participants finish, the estimate is zero until the
-group closes. Closing depends only on states. A [sequential pipeline](examples/dynamic_pipeline.py)
-can use a manual `Group` to account for earlier stages already replaced in a slot.
+group closes. Closing depends only on states.
+
+The [backup example](examples/dynamic_pipeline.py) adds each stage to a
+`GroupAll` as it starts. Keeping the completed stages in the tree lets
+them contribute to the final outcome. The group leaves parallel estimates
+off because copying and verification happen in sequence.
 
 ## Restoring the terminal
 
@@ -95,12 +235,19 @@ output. Once `Footer` observes a height change it leaves those rows alone
 and scrolls fresh rows into place on the next draw. An old frame can remain
 in terminal history.
 
+If a write fails halfway through an update, the renderer sends a cancel
+character to interrupt any partial escape sequence. It releases the
+scrolling margins, clears only confirmed rows, moves the cursor back to
+normal output and ends synchronized output. A failed cleanup leaves its
+commands or flush pending for the next render or cleanup. A later draw
+starts with a fresh reservation.
+
 `Footer.finish()` releases the scrolling margins before requesting the optional
 final view for `clear_on_exit=False`. This protects ordinary output even if
 a custom view raises. Closing the display leaves widget states unchanged.
 
-A [short write](src/ansi_footer/_terminal_io.py) gives an exact offset to
-resume from. A write that raises can leave an unknown prefix on screen.
+On a [stream](src/ansi_footer/_terminal_io.py), a short write gives an exact
+offset to resume from. A write that raises can leave an unknown prefix on screen.
 The footer can redraw live rows. Replaying a final snapshot could duplicate
 ordinary output, so a later `finish()` retries pending cleanup such as a
 flush or title restoration without writing that snapshot again.
@@ -111,6 +258,12 @@ start, so rendering itself never consumes keystrokes.
 
 ## Where to test a change
 
+- [Layout properties](tests/test_properties.py) cover cell budgets, rounding, result counts and changed rows across many inputs.
 - [Widget tests](tests/test_widgets.py) exercise layout, outcomes and concurrent updates.
+- [Subtotal tests](tests/test_subtotals.py) cover classification, reclassification and color boundaries.
 - [Footer tests](tests/test_footer.py) simulate resizes and failures during drawing and cleanup.
+- [Refresh tests](tests/test_refresh.py) check thread ownership, completion and failures during a blocking call.
+- [Relay tests](tests/test_relay.py) interrupt frames and exercise real terminals in isolated child processes.
+- [Windows tests](tests/test_windows_refresh.py) check native writes and run a concurrent workload under ConPTY.
 - [Terminal tests](tests/test_terminal.py) cover background queries and input mode restoration.
+- [Docstring examples](tests/test_documentation.py) exercise the public API used in the [reference](docs/api.rst).

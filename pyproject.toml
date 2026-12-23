@@ -37,6 +37,11 @@ Repository = "https://github.com/Kerrigan29a/py_ansi_footer"
 Issues = "https://github.com/Kerrigan29a/py_ansi_footer/issues"
 
 [project.optional-dependencies]
+docs = [
+    "furo",
+    "myst-parser>=3",
+    "sphinx>=7.4",
+]
 dev = [
     "build",
     "mypy",

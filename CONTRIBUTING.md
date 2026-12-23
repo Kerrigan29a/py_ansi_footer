@@ -19,19 +19,61 @@ python scripts/verify.py
 
 Ruff and ty target Python 3.9. The test stage checks types with mypy on the
 current interpreter, runs the unit tests and exercises the examples outside
-the checkout. To see the live footer, run `python examples/simple.py` in a
-terminal.
+the checkout. Run `python examples` to see the widget gallery in a terminal.
+Add standalone examples to `examples/` with a `--style` option. Use
+`pause()` from `_demo.py` for simulated delays so redirected runs skip
+them. Verification runs the gallery and each script whose name does not
+start with `_`.
+On Windows with Python 3.10 or later, install
+`pywinpty==3.1.2` to run the ConPTY integration test. Only the test host
+uses this package.
 
 To try an unreleased change in another project, activate that project's
 environment and run `python -m pip install -e /path/to/py_ansi_footer`.
 Switch back to a PyPI release when the change ships.
+
+## Documentation
+
+Sphinx reads the same Markdown files that GitHub displays. Each PyPI release
+also uses the README as its project description.
+
+| What to change | Where to edit |
+| --- | --- |
+| User guide and quick start | [README.md](README.md) |
+| Design decisions and terminal behavior | [DESIGN.md](DESIGN.md) |
+| Development and releases | This file |
+| API contracts, parameters and errors | Python docstrings. Add new exports to the [API index](docs/api.rst). |
+| Runnable examples | The scripts in `examples/`. Explain them in the [walkthroughs](docs/examples/index.rst). |
+
+Label each walkthrough with the script's path (for example,
+`.. _examples/progress.py:`) so the command in the guide links to it.
+Use Sphinx's `literalinclude` to show the code. Select a function with
+`:pyobject:` or a smaller step with `:start-at:` and `:end-at:`.
+This keeps excerpts in sync when lines move.
+
+Build the manual from the repository root.
+
+```console
+python -m pip install -e ".[docs]"
+python -m sphinx -W -b html docs build/docs
+```
+
+Start at `build/docs/index.html` and follow **Worked examples**. Opening
+a nested HTML file directly in Safari can leave it without styles.
+
+CI builds the manual once and treats warnings such as missing code
+excerpts as errors. The build reads the example code without running it.
+The regular checks run the scripts and docstring examples without requiring
+the documentation dependencies.
 
 ## CI and publishing
 
 [CI](.github/workflows/ci.yml) runs for pushes to `main` and pull requests
 targeting `main`. It builds the source archive and wheel once on Python 3.15,
 checks both with Twine and installs each in isolation. It tests that wheel
-on Python 3.9 through 3.15, including free-threaded 3.14 and 3.15.
+on Linux with Python 3.9 through 3.15, including free-threaded 3.14 and 3.15.
+It also runs the wheel on macOS and Windows with Python 3.15. The terminal
+tests use native pseudoterminals on macOS and Linux and ConPTY on Windows.
 
 The two publishing workflows have separate triggers and destinations. Each
 calls CI and uploads the two files from that run only after all checks pass.
