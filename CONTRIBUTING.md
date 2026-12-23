@@ -4,6 +4,14 @@ The [README](README.md) covers the public API and examples. The
 [design notes](DESIGN.md) explain how the application, widgets and terminal
 share responsibility for a frame.
 
+## Project language
+
+Use English for all project content, including identifiers, comments,
+docstrings, user-facing messages, tests, examples, documentation, working
+notes, commit messages, issues, and pull requests. Keep proper names in
+their original spelling. Preserve multilingual test data when it exercises
+terminal behavior such as character width or grapheme clipping.
+
 ## Development
 
 Use Python 3.9 or newer. From the checkout, create an environment and run

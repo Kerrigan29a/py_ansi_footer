@@ -30,10 +30,10 @@ def _during_redraw() -> None:
 
     class PausedFooter(Footer):
         def _write(self, text: str) -> None:
-            if "CAMBIO" in text:
+            if "UPDATE" in text:
                 # The cursor is now on the footer row. Let the application
                 # finish printing before the rest of the redraw can proceed.
-                index = text.index("CAMBIO")
+                index = text.index("UPDATE")
                 super()._write(text[:index])
                 self._flush()
                 inside.set()
@@ -42,13 +42,13 @@ def _during_redraw() -> None:
             super()._write(text)
 
     with PausedFooter(stream=sys.stderr) as footer:
-        label = footer.add(Text("INICIAL", show_elapsed=False))
+        label = footer.add(Text("INITIAL", show_elapsed=False))
         with auto_refresh(footer, interval=0.005):
-            print("ANTES", flush=True)
-            label.update("CAMBIO")
+            print("BEFORE", flush=True)
+            label.update("UPDATE")
             try:
                 assert inside.wait(5)
-                print("MENSAJE", flush=True)
+                print("MESSAGE", flush=True)
                 logger.warning("LOG")
                 saved_write("SAVED\n")
                 sys.stdout.flush()
@@ -63,7 +63,7 @@ def _during_redraw() -> None:
             finally:
                 release.set()
     assert [os.fstat(n).st_rdev for n in (1, 2)] == before
-    print("DESPUES")
+    print("AFTER")
 
 
 def _flood() -> None:
@@ -281,13 +281,13 @@ class RelayTests(TestCase):
 
     def test_application_writes_never_land_inside_an_interrupted_frame(self) -> None:
         data = self.run_app("during")
-        end = b"\033[8;1HCAMBIO\033[K\0338\033[?2026l"
+        end = b"\033[8;1HUPDATE\033[K\0338\033[?2026l"
         self.assertIn(end, data)
-        self.assertLess(data.index(end), data.index(b"MENSAJE"))
+        self.assertLess(data.index(end), data.index(b"MESSAGE"))
         self.assertEqual(
             re.sub(rb"\033\[\?2026h.*?\033\[\?2026l", b"", data, flags=re.S),
-            b"ANTES\r\nMENSAJE\r\nLOG\r\nSAVED\r\nBYTES\r\n"
-            b"FD1\r\nFD2\r\nCHILD\r\nDESPUES\r\n",
+            b"BEFORE\r\nMESSAGE\r\nLOG\r\nSAVED\r\nBYTES\r\n"
+            b"FD1\r\nFD2\r\nCHILD\r\nAFTER\r\n",
         )
 
     def test_output_keeps_flowing_during_a_view_and_drains_on_exit(self) -> None:
