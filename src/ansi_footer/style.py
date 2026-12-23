@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Immutable terminal styles and width constraints for each kind of marker."""
+
 from dataclasses import dataclass, replace
 from typing import Optional, TypeVar
 
@@ -11,7 +13,6 @@ from ansi_footer.ansi import RESET_FORMAT
 from ansi_footer.segment import Segment, cell_width
 
 Format = tuple[str, str]
-NO_FORMAT: Format = ("", "")
 _StatusStyleT = TypeVar("_StatusStyleT", bound="StatusStyle")
 _ProgressStyleT = TypeVar("_ProgressStyleT", bound="ProgressStyle")
 _TreeStyleT = TypeVar("_TreeStyleT", bound="TreeStyle")
@@ -50,6 +51,13 @@ def _require_single_cell_grapheme(segment: Segment, *, name: str) -> None:
 
 @dataclass(frozen=True)
 class StatusStyle:
+    """Animation frames and outcome markers that occupy the same space.
+
+    Supply a non-empty tuple of running frames and one marker for each
+    outcome. All markers must have the same positive width in terminal
+    cells so changing state leaves the message in place.
+    """
+
     running: tuple[Segment, ...]
     success: Segment
     failure: Segment
@@ -71,6 +79,11 @@ class StatusStyle:
         failure: Optional[Format] = None,
         interrupted: Optional[Format] = None,
     ) -> _StatusStyleT:
+        """Copy the style, applying each SGR pair to the selected markers.
+
+        A pair contains a prefix and a suffix. `None` preserves the current
+        format. Use `("", "")` to clear it. `running` affects every frame.
+        """
         return replace(
             self,
             running=tuple(_formatted(frame, running) for frame in self.running),
@@ -82,11 +95,12 @@ class StatusStyle:
 
 @dataclass(frozen=True)
 class ProgressStyle:
-    """Style segments for determinate progress bars.
+    """Style segments for progress bars.
 
-    `head` is the last completed cell while progress is running. Any partial
-    completed cell counts as completed, so `filled="-"`, `head=">"`, and
-    `empty="."` at 50% over 10 cells renders `---->.....`.
+    Use `head` at each boundary between filled and empty cells. It occupies
+    one filled cell. Determinate bars round partial cells up to the next
+    whole cell. With `Segment("-")`, `Segment(">")` and `Segment(".")`,
+    a half-full ten-cell bar reads `---->.....`.
 
     `filled`, `head`, and `empty` must render as one terminal cell each. `open`
     and `close` must be empty or render as one terminal cell each. Widths are
@@ -115,6 +129,7 @@ class ProgressStyle:
         open: Optional[Format] = None,
         close: Optional[Format] = None,
     ) -> _ProgressStyleT:
+        """Replace the SGR pairs on selected bar cells and delimiters."""
         return replace(
             self,
             filled=_formatted(self.filled, filled),
@@ -127,6 +142,13 @@ class ProgressStyle:
 
 @dataclass(frozen=True)
 class TreeStyle:
+    """Prefixes for child rows in a group.
+
+    `branch` and `last` start each child. Subsequent lines of the same
+    child use `continuation` or `indent`, respectively. All four segments
+    must share a positive display width.
+    """
+
     branch: Segment
     last: Segment
     continuation: Segment
@@ -146,6 +168,7 @@ class TreeStyle:
         continuation: Optional[Format] = None,
         indent: Optional[Format] = None,
     ) -> _TreeStyleT:
+        """Return a copy with new SGR pairs on the selected tree prefixes."""
         return replace(
             self,
             branch=_formatted(self.branch, branch),
@@ -157,6 +180,12 @@ class TreeStyle:
 
 @dataclass(frozen=True)
 class EtaStyle:
+    """Surround the estimate with `open`, a symbol, a space and `close`.
+
+    The time appears between the space and the closing segment. Unknown
+    estimates display `--:--:--`.
+    """
+
     open: Segment
     symbol: Segment
     close: Segment
@@ -168,6 +197,7 @@ class EtaStyle:
         symbol: Optional[Format] = None,
         close: Optional[Format] = None,
     ) -> _EtaStyleT:
+        """Return a copy with new SGR pairs on the selected estimate segments."""
         return replace(
             self,
             open=_formatted(self.open, open),
@@ -176,31 +206,25 @@ class EtaStyle:
         )
 
 
-RESET = RESET_FORMAT
-
-
 def fg_8bit(code: int) -> str:
+    """Return the SGR foreground sequence for a palette index from 0 to 255."""
     code = require_int(code, "code")
     if not 0 <= code <= 255:
         raise ValueError("8-bit color code must be between 0 and 255")
     return f"\033[38;5;{code}m"
 
 
-DARK_RUNNING = DARK_BLUE = fg_8bit(32)
-DARK_SUCCESS = DARK_GREEN = fg_8bit(34)
-DARK_FAILURE = DARK_RED = fg_8bit(160)
-DARK_INTERRUPTED = DARK_YELLOW = fg_8bit(178)
-DARK_SECONDARY = DARK_GRAY = fg_8bit(239)
-
-LIGHT_RUNNING = LIGHT_BLUE = fg_8bit(25)
-LIGHT_SUCCESS = LIGHT_GREEN = fg_8bit(28)
-LIGHT_FAILURE = LIGHT_RED = fg_8bit(124)
-LIGHT_INTERRUPTED = LIGHT_YELLOW = fg_8bit(136)
-LIGHT_SECONDARY = LIGHT_GRAY = fg_8bit(253)
-
-
 @dataclass(frozen=True)
 class Style:
+    """Combine the bar, marker, tree and ETA styles with a one-cell ellipsis.
+
+    The defaults use Unicode without color. Override `progress`, `status`,
+    `tree`, `eta` or `ellipsis` at construction, or use `dataclasses.replace`
+    to copy an existing style. Each component's `with_format` method takes
+    SGR prefix and suffix pairs. Omitted fields keep their format, and
+    `("", "")` removes formatting.
+    """
+
     progress: ProgressStyle = ProgressStyle(
         filled=Segment("━"),
         head=Segment("╸"),
@@ -231,11 +255,17 @@ class Style:
         _require_single_cell_grapheme(self.ellipsis, name="Style.ellipsis")
 
 
+#: Shared uncolored Unicode style used when a footer receives no explicit style.
 DEFAULT_STYLE = Style()
 
 
 @dataclass(frozen=True)
 class ASCIIStyle(Style):
+    """Use uncolored ASCII for animation, bars, trees and ellipses.
+
+    Text supplied by the caller is preserved, including Unicode labels.
+    """
+
     progress: ProgressStyle = ProgressStyle(
         filled=Segment("#"),
         head=Segment("#"),
@@ -263,38 +293,45 @@ class ASCIIStyle(Style):
     ellipsis: Segment = Segment("~")
 
 
-def _colored_tree(color: str) -> TreeStyle:
-    muted = (color, RESET)
+def _color(code: int) -> Format:
+    return fg_8bit(code), RESET_FORMAT
+
+
+def _colored_tree(muted: Format) -> TreeStyle:
     return DEFAULT_STYLE.tree.with_format(
         branch=muted, last=muted, continuation=muted, indent=muted
     )
 
 
+_DARK_MUTED = _color(239)
+_LIGHT_MUTED = _color(253)
+
+
 @dataclass(frozen=True)
 class DarkStyle(Style):
-    progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(
-        empty=(DARK_SECONDARY, RESET),
-    )
+    """Use Unicode and the 256-color palette on a dark terminal background."""
+
+    progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(empty=_DARK_MUTED)
     status: StatusStyle = DEFAULT_STYLE.status.with_format(
-        running=(DARK_RUNNING, RESET),
-        success=(DARK_SUCCESS, RESET),
-        failure=(DARK_FAILURE, RESET),
-        interrupted=(DARK_INTERRUPTED, RESET),
+        running=_color(32),
+        success=_color(34),
+        failure=_color(160),
+        interrupted=_color(178),
     )
-    tree: TreeStyle = _colored_tree(DARK_SECONDARY)
-    ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(DARK_SECONDARY, RESET)
+    tree: TreeStyle = _colored_tree(_DARK_MUTED)
+    ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(*_DARK_MUTED)
 
 
 @dataclass(frozen=True)
 class LightStyle(Style):
-    progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(
-        empty=(LIGHT_SECONDARY, RESET),
-    )
+    """Use Unicode and the 256-color palette on a light terminal background."""
+
+    progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(empty=_LIGHT_MUTED)
     status: StatusStyle = DEFAULT_STYLE.status.with_format(
-        running=(LIGHT_RUNNING, RESET),
-        success=(LIGHT_SUCCESS, RESET),
-        failure=(LIGHT_FAILURE, RESET),
-        interrupted=(LIGHT_INTERRUPTED, RESET),
+        running=_color(25),
+        success=_color(28),
+        failure=_color(124),
+        interrupted=_color(136),
     )
-    tree: TreeStyle = _colored_tree(LIGHT_SECONDARY)
-    ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(LIGHT_SECONDARY, RESET)
+    tree: TreeStyle = _colored_tree(_LIGHT_MUTED)
+    ellipsis: Segment = DEFAULT_STYLE.ellipsis.with_format(*_LIGHT_MUTED)

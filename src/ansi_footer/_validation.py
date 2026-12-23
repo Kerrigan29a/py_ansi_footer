@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Validate integer inputs without treating booleans as item counts."""
+
 
 def require_int(value: object, name: str) -> int:
     if type(value) is not int:

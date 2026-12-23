@@ -45,6 +45,7 @@ from ansi_footer.widgets import (
     Slot,
     Status,
     StatusState,
+    Subtotals,
     Text,
 )
 
@@ -70,6 +71,7 @@ __all__ = [
     "StatusStyle",
     "Segment",
     "Style",
+    "Subtotals",
     "Text",
     "TreeStyle",
 ]

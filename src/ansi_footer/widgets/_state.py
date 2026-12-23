@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Task state transitions shared by status and progress widgets."""
+
 from enum import Enum, auto
 from threading import RLock
 from typing import Optional
@@ -11,9 +13,15 @@ from ansi_footer.widgets._elapsed import ElapsedTimer
 
 
 class StatusState(Enum):
+    """The current task state. Each task leaves `RUNNING` at most once."""
+
+    #: The task can still receive updates, even if its counter has reached the total.
     RUNNING = auto()
+    #: The application recorded success.
     SUCCESS = auto()
+    #: The application recorded a failure.
     FAILURE = auto()
+    #: The task stopped without a success or failure verdict.
     INTERRUPTED = auto()
 
 
@@ -29,6 +37,7 @@ class StatefulWidget:
 
     @property
     def state(self) -> StatusState:
+        """Return the running state or the recorded outcome."""
         with self._lock:
             return self._state
 
@@ -61,10 +70,13 @@ class StatefulWidget:
             self._elapsed.stop()
 
     def finish_as_success(self) -> None:
+        """Record success and freeze elapsed time without changing the content."""
         self._finish(StatusState.SUCCESS)
 
     def finish_as_failure(self) -> None:
+        """Record failure and freeze the timer at the current amount of work."""
         self._finish(StatusState.FAILURE)
 
     def finish_as_interrupted(self) -> None:
+        """Record interruption and freeze the timer. The caller stops the work."""
         self._finish(StatusState.INTERRUPTED)

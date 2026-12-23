@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Tree layout, explicit task outcomes and aggregate outcomes."""
+
 from collections.abc import Generator
 from contextlib import contextmanager
 from enum import Enum, auto
@@ -12,15 +14,18 @@ from typing import Optional
 from ansi_footer._widget import Widget, WidgetT
 from ansi_footer.segment import Segment, cell_width, clip_text, fit_text
 from ansi_footer.style import Style
-from ansi_footer.widgets._elapsed import format_eta
-from ansi_footer.widgets._eta import eta_segments
+from ansi_footer.widgets._elapsed import render_eta
 from ansi_footer.widgets._layout import snapshot_children, view_children
 from ansi_footer.widgets._state import StatusState
 from ansi_footer.widgets.status import Status
 
 
 class GroupEtaMode(Enum):
+    """Choose how an aggregate group estimates its remaining time."""
+
+    #: Hide the group estimate and report no remaining time to a parent.
     NONE = auto()
+    #: Assume current tasks run concurrently and combine their known estimates.
     PARALLEL = auto()
 
 
@@ -51,15 +56,18 @@ class _GroupBase:
 
     @property
     def state(self) -> StatusState:
+        """Return the header's state. Child updates alone never close a group."""
         return self._status.state
 
     def add(self, widget: WidgetT) -> WidgetT:
+        """Append a child to the running group and return the same widget."""
         with self._lock:
             self._require_running()
             self._widgets.append(widget)
         return widget
 
     def update(self, text: object, /) -> None:
+        """Change the heading while the group is running, keeping its children."""
         with self._lock:
             self._require_not_finishing()
             self._status.update(text)
@@ -71,6 +79,11 @@ class _GroupBase:
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
+        """Render the heading and visible subtrees within the column budget.
+
+        A slot is resolved once per frame. Progress bars at the same level
+        share columns, and nested groups measure their own children.
+        """
         with self._lock:
             self._require_not_finishing()
             widgets = snapshot_children(self._widgets)
@@ -97,8 +110,8 @@ class _GroupBase:
 
         return lines
 
-    def _status_eta(self, widgets: list[Widget], style: Style) -> list[Segment]:
-        return []
+    def _status_eta(self, widgets: list[Widget], style: Style) -> str:
+        return ""
 
     def _require_running(self) -> None:
         self._require_not_finishing()
@@ -121,17 +134,25 @@ class _GroupBase:
 
 
 class Group(_GroupBase):
-    """Visual group whose outcome is chosen by the application."""
+    """Organize widgets under a heading with an explicit outcome.
+
+    `show_marker` and `show_elapsed` apply to the heading. The application
+    may finish the group independently of any child. This is useful when
+    a failed optional step can be recovered.
+    """
 
     def finish_as_success(self) -> None:
+        """Mark the group successful, leaving all children unchanged."""
         with self._finish_transition():
             self._status.finish_as_success()
 
     def finish_as_failure(self) -> None:
+        """Mark the group failed without stopping the child tasks."""
         with self._finish_transition():
             self._status.finish_as_failure()
 
     def finish_as_interrupted(self) -> None:
+        """Mark the group interrupted without propagating cancellation."""
         with self._finish_transition():
             self._status.finish_as_interrupted()
 
@@ -155,44 +176,42 @@ class _AggregateGroup(_GroupBase):
         self._eta_mode = eta_mode
 
     def finish(self) -> None:
-        """Close the group once all participating children have finished."""
+        """Record the outcome from one snapshot of participating child states.
+
+        Children with a `StatusState` participate, including nested groups
+        and current slot occupants. If the success condition fails, a failure
+        takes precedence over interruption. Raise `RuntimeError` when no
+        child participates, any participant still runs or the group is closed.
+        """
         with self._finish_transition():
             children = _stateful_children(snapshot_children(self._widgets))
             states = [state for _, state in children]
-            if not states:
-                raise RuntimeError("group has no stateful widgets")
-            if StatusState.RUNNING in states:
-                raise RuntimeError("running child widgets cannot determine group state")
-
-            succeeds = all if self._require_all else any
-            if succeeds(state is StatusState.SUCCESS for state in states):
-                self._status.finish_as_success()
-            elif StatusState.FAILURE in states:
-                self._status.finish_as_failure()
-            else:
-                self._status.finish_as_interrupted()
-
-    def _has_live_eta(self) -> bool:
-        return (
-            self._eta_mode is GroupEtaMode.PARALLEL
-            and self.state is StatusState.RUNNING
-        )
+            self._status._finish(_outcome(states, require_all=self._require_all))
 
     def eta_seconds(self) -> Optional[float]:
+        """Return a parallel estimate in seconds or `None` if unavailable.
+
+        Ignore unknown estimates. With parallel estimates enabled, the value
+        is zero once all participants finish and `None` after the group closes.
+        Custom estimates must be finite, non-negative real numbers or `None`.
+        """
         with self._lock:
             self._require_not_finishing()
-            if not self._has_live_eta():
+            if (
+                self._eta_mode is GroupEtaMode.NONE
+                or self.state is not StatusState.RUNNING
+            ):
                 return None
             return self._aggregate_eta(snapshot_children(self._widgets))
 
-    def _status_eta(self, widgets: list[Widget], style: Style) -> list[Segment]:
+    def _status_eta(self, widgets: list[Widget], style: Style) -> str:
         if self._eta_mode is GroupEtaMode.NONE:
-            return []
+            return ""
         # A closed group retains the timer columns without consulting its children.
         remaining = (
             self._aggregate_eta(widgets) if self.state is StatusState.RUNNING else None
         )
-        return eta_segments(style.eta, format_eta(remaining))
+        return render_eta(remaining, style.eta)
 
     def _aggregate_eta(self, widgets: list[Widget]) -> Optional[float]:
         children = _stateful_children(widgets)
@@ -205,15 +224,50 @@ class _AggregateGroup(_GroupBase):
 
 
 class GroupAll(_AggregateGroup):
-    """Require every stateful child to succeed. Parallel ETA uses the slowest."""
+    """Require every participating child to succeed.
+
+    Use `eta_mode=GroupEtaMode.PARALLEL` to show the longest known remaining
+    duration. Leave estimates disabled for sequential work. `show_marker`
+    and `show_elapsed` apply only to the heading.
+    """
 
     _require_all = True
 
 
 class GroupAny(_AggregateGroup):
-    """Require at least one success. Parallel ETA uses the fastest alternative."""
+    """Succeed if at least one participant succeeds.
+
+    A first success does not stop the remaining work. Wait for every
+    participant to finish or explicitly interrupt the alternatives before
+    calling `finish()`. Parallel mode shows the shortest known remaining
+    duration. The display flags apply only to the heading.
+
+        >>> from ansi_footer import GroupAny, Status, StatusState
+        >>> mirrors = GroupAny("Download")
+        >>> primary = mirrors.add(Status("Primary"))
+        >>> fallback = mirrors.add(Status("Fallback"))
+        >>> primary.finish_as_failure()
+        >>> fallback.finish_as_success()
+        >>> mirrors.finish()
+        >>> mirrors.state is StatusState.SUCCESS
+        True
+    """
 
     _require_all = False
+
+
+def _outcome(states: list[StatusState], *, require_all: bool) -> StatusState:
+    """Decide the group outcome without calling child code or changing state."""
+    if not states:
+        raise RuntimeError("group has no stateful widgets")
+    if StatusState.RUNNING in states:
+        raise RuntimeError("running child widgets cannot determine group state")
+    succeeds = all if require_all else any
+    if succeeds(state is StatusState.SUCCESS for state in states):
+        return StatusState.SUCCESS
+    if StatusState.FAILURE in states:
+        return StatusState.FAILURE
+    return StatusState.INTERRUPTED
 
 
 def _prefixed_line(

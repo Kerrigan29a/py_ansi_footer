@@ -1,12 +1,18 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Measure monotonic durations and format elapsed and remaining time."""
+
 from math import ceil, isfinite
 from time import monotonic
 from typing import Optional
 
+from ansi_footer.style import EtaStyle
+
 
 class ElapsedTimer:
+    """Read a monotonic clock until the task records an outcome."""
+
     def __init__(self, *, show_elapsed: bool) -> None:
         self._show_elapsed = show_elapsed
         self._started_at = monotonic()
@@ -43,3 +49,14 @@ def format_eta(seconds: Optional[float]) -> str:
     if seconds is None or seconds < 0 or not isfinite(seconds):
         return "--:--:--"
     return format_elapsed(ceil(seconds))
+
+
+def render_eta(seconds: Optional[float], style: EtaStyle) -> str:
+    """Render the complete estimate shared by progress bars and group headers."""
+    return (
+        style.open.render()
+        + style.symbol.render()
+        + " "
+        + format_eta(seconds)
+        + style.close.render()
+    )

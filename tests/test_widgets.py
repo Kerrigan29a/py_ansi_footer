@@ -533,6 +533,7 @@ class StyleTests(TestCase):
                 "Slot",
                 "Segment",
                 "Style",
+                "Subtotals",
                 "Text",
                 "TreeStyle",
             },
@@ -555,6 +556,7 @@ class StyleTests(TestCase):
                 "Slot",
                 "Status",
                 "StatusState",
+                "Subtotals",
                 "Text",
             },
         )
@@ -1486,7 +1488,8 @@ class GroupTests(TestCase):
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
             group = GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL)
             first = group.add(Progress(label="Index", total=20, current=20))
-            second = group.add(Progress(label="Archive", total=70, current=35))
+            second = group.add(Progress(label="Archive", total=70))
+            second.advance(35)
             clock.return_value = 5
             short = "├ ⠋ Index   [######] 20/20 00:00:05 (℮ 00:00:00)"
             long = "╰ ⠋ Archive [##>---] 35/70 00:00:05 (℮ 00:00:05)"
@@ -1546,18 +1549,38 @@ class GroupTests(TestCase):
             ],
         )
 
+    def test_wide_marker_keeps_sibling_bars_aligned_at_their_minimum_width(
+        self,
+    ) -> None:
+        style = ASCIIStyle(
+            status=StatusStyle(
+                (Segment("[busy]"),),
+                Segment("[done]"),
+                Segment("[fail]"),
+                Segment("[stop]"),
+            )
+        )
+        group = Group(show_elapsed=False)
+        group.add(Progress(label="Files", total=5, current=1))
+        group.add(Progress(label="Index", total=5, current=1, show_marker=False))
+
+        self.assertEqual(
+            group.view(14, style)[1:],
+            [". [busy] # 1/5", ". Index  # 1/5"],
+        )
+
     def test_bars_align_with_different_totals_units_and_optional_fields(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
             group = Group("Tasks", show_elapsed=False)
-            group.add(
+            files = group.add(
                 Progress(
                     label="Test",
                     total=1000,
-                    current=300,
                     unit="files",
                     show_percent=True,
                 )
             )
+            files.advance(300)
             group.add(
                 Progress(total=75, current=50, show_elapsed=False, show_eta=False)
             )
@@ -2266,7 +2289,8 @@ class GroupTests(TestCase):
             group = GroupAll(
                 "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
             )
-            task = group.add(Progress(label="Files", total=10, current=4))
+            task = group.add(Progress(label="Files", total=10))
+            task.advance(4)
             clock.return_value = 8
             self.assertEqual(group.eta_seconds(), 12)
             task.finish_as_failure()
@@ -2465,6 +2489,169 @@ class GroupTests(TestCase):
 
 
 class ProgressTests(TestCase):
+    def test_rate_survives_discovering_the_total_of_a_resumed_transfer(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            bar = Progress(
+                label="Copy",
+                total=None,
+                unit="MiB",
+                current=40,
+                show_rate=True,
+                show_percent=True,
+            )
+            clock.return_value = 10
+            bar.advance(10)
+            row = bar.view(78, ASCIIStyle())[0]
+            self.assertIn("Copy 50 MiB", row)
+            self.assertTrue(row.endswith("1.0 MiB/s 00:00:10"))
+            self.assertNotIn("ETA", row)
+            self.assertNotIn("%", row)
+            self.assertEqual(bar.view(2, ASCIIStyle()), ["50"])
+            self.assertEqual(bar.view(1, ASCIIStyle()), ["~"])
+            self.assertTrue(bar.view(25, ASCIIStyle())[0].endswith("00:00:10"))
+            self.assertNotIn("/s", bar.view(25, ASCIIStyle())[0])
+            bar.set_total(100)
+            self.assertTrue(
+                bar.view(78, ASCIIStyle())[0].endswith(
+                    "50/100 MiB  50%    1.0 MiB/s 00:00:10 (ETA 00:00:50)"
+                )
+            )
+
+    def test_unrepresentable_estimates_do_not_stop_rendering(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            bar = Progress(total=10**400, show_rate=True)
+            bar.advance()
+            clock.return_value = 1
+            self.assertIsNone(bar.eta_seconds())
+            bar.update(10**399)
+            self.assertIsNone(bar.eta_seconds())
+            self.assertLessEqual(cell_width(bar.view(80, DarkStyle())[0]), 80)
+            bar.update(10**400)
+            self.assertEqual(bar.eta_seconds(), 0)
+
+    def test_rate_uses_session_work_and_freezes_at_finish(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            bar = Progress(total=100, current=40, unit="MiB", show_rate=True)
+            self.assertIn("--.- MiB/s", bar.view(72, DEFAULT_STYLE)[0])
+            bar.advance(10)
+            clock.return_value = 10
+            row = bar.view(72, DEFAULT_STYLE)[0]
+            self.assertIn("1.0 MiB/s 00:00:10 (℮ 00:00:50)", row)
+            bar.finish_as_interrupted()
+            clock.return_value = 90
+            self.assertTrue(
+                bar.view(72, DEFAULT_STYLE)[0].endswith("1.0 MiB/s 00:00:10")
+            )
+
+    def test_rate_shares_columns_and_disappears_before_timers(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = Group()
+            measured = group.add(Progress(label="A", total=20, show_rate=True))
+            plain = group.add(Progress(label="B", total=20))
+            measured.advance()
+            plain.advance()
+            clock.return_value = 60
+            left, right = group.view(65, ASCII_STYLE)[1:]
+            self.assertIn("<0.1/s", left)
+            self.assertNotIn("/s", right)
+            self.assertEqual(left.index("]"), right.index("]"))
+            self.assertEqual(left.index("00:01:00"), right.index("00:01:00"))
+            self.assertEqual(
+                measured.view(37, ASCII_STYLE, animation_step=0)[0].replace("A ", "B "),
+                plain.view(37, ASCII_STYLE, animation_step=0)[0],
+            )
+            for width in range(90):
+                self.assertLessEqual(
+                    cell_width(measured.view(width, DarkStyle())[0]), width
+                )
+
+    def test_deferred_total_preserves_count_timer_and_group_estimate(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll("Work", eta_mode=GroupEtaMode.PARALLEL)
+            bar = group.add(Progress(total=None, unit="files", show_percent=True))
+            bar.advance(12)
+            clock.return_value = 6
+            self.assertIsNone(bar.total)
+            self.assertIsNone(group.eta_seconds())
+            self.assertEqual(bar.view(20, DEFAULT_STYLE), ["12 files    00:00:06"])
+            bar.set_total(36)
+            self.assertEqual(bar.current, 12)
+            self.assertEqual(bar.total, 36)
+            self.assertEqual(group.eta_seconds(), 12)
+            self.assertIn(
+                "12/36 files  33% 00:00:06 (℮ 00:00:12)", bar.view(70, DEFAULT_STYLE)[0]
+            )
+
+    def test_deferred_total_is_validated_before_the_transition(self) -> None:
+        bar = Progress(total=None, current=7)
+        bar.update(12)
+        for invalid in (0, -1, 11):
+            with self.assertRaises(ValueError):
+                bar.set_total(invalid)
+        with self.assertRaises(TypeError):
+            bar.set_total(True)
+        self.assertIsNone(bar.total)
+        bar.set_total(12)
+        self.assertEqual(bar.eta_seconds(), 0)
+        with self.assertRaises(ValueError):
+            bar.advance()
+        with self.assertRaises(RuntimeError):
+            bar.set_total(15)
+
+    def test_unknown_total_does_not_change_other_bar_widths(self) -> None:
+        group = Group()
+        first = group.add(
+            Progress(label="A", total=50, show_elapsed=False, show_eta=False)
+        )
+        width = 32
+        line = first.view(width - 2, ASCII_STYLE, animation_step=0)[0]
+        count = group.add(
+            Progress(label="界" * 30, total=None, unit="inputs", current=1000)
+        )
+        self.assertTrue(
+            group.view(width, ASCII_STYLE, animation_step=0)[1].endswith(line)
+        )
+        for columns in range(75):
+            self.assertLessEqual(
+                cell_width(count.view(columns, DarkStyle())[0]), columns
+            )
+        count.finish_as_success()
+        with self.assertRaises(RuntimeError):
+            count.set_total(1000)
+
+    def test_resumed_progress_uses_only_work_measured_since_construction(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            group = GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL)
+            bar = group.add(Progress(total=100, current=40))
+            clock.return_value = 10
+            self.assertIsNone(bar.eta_seconds())
+            self.assertIsNone(group.eta_seconds())
+            self.assertIn("--:--:--", bar.view(60, DEFAULT_STYLE)[0])
+
+            bar.advance(10)
+            self.assertEqual(bar.eta_seconds(), 50)
+            self.assertEqual(group.eta_seconds(), 50)
+            for line in group.view(72, DEFAULT_STYLE):
+                self.assertIn("00:00:50", line)
+
+            clock.return_value = 60
+            bar.update(100)
+            self.assertEqual(bar.eta_seconds(), 0)
+            bar.finish_as_success()
+            self.assertIsNone(bar.eta_seconds())
+
+    def test_eta_is_unknown_until_net_progress_is_positive(self) -> None:
+        with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
+            bar = Progress(total=100, current=40)
+            bar.advance()
+            self.assertIsNone(bar.eta_seconds())
+            clock.return_value = 10
+            for current in (35, 40):
+                bar.update(current)
+                self.assertIsNone(bar.eta_seconds())
+            bar.update(60)
+            self.assertEqual(bar.eta_seconds(), 20)
+
     def test_eta_symbol_uses_one_cell_layout_width(self) -> None:
         self.assertEqual(cell_width(DEFAULT_STYLE.eta.symbol.render()), 1)
         self.assertEqual(east_asian_width(DEFAULT_STYLE.eta.symbol.text), "N")
@@ -2549,11 +2736,11 @@ class ProgressTests(TestCase):
             progress = Progress(
                 label=Segment("Task", prefix="\033[31m"),
                 total=10,
-                current=4,
                 unit=Segment("steps", prefix="\033[34m"),
                 show_marker=False,
                 show_percent=True,
             )
+            progress.advance(4)
             expected = (
                 "\033[31mTask\033[0m [#>---]  4/10 "
                 "\033[34msteps\033[0m  40% 00:00:05 (℮ 00:00:08)"
@@ -3126,6 +3313,13 @@ class ProgressTests(TestCase):
             progress.view(visible_columns(expected), ASCII_STYLE), [expected]
         )
 
+    def test_padding_removal_preserves_unit_text(self) -> None:
+        for unit in ("TX", "kB\N{NO-BREAK SPACE}"):
+            bar = Progress(
+                total=5, current=2, unit=unit, show_eta=False, show_elapsed=False
+            )
+            self.assertTrue(bar.view(20, ASCIIStyle())[0].endswith(f" 2/5 {unit}"))
+
     def test_progress_can_show_unit_before_percentage(self) -> None:
         progress = Progress(
             show_elapsed=False,
@@ -3174,7 +3368,8 @@ class ProgressTests(TestCase):
                 self.subTest(method=method),
                 patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5, 5]),
             ):
-                progress = Progress(label="Task", total=10, current=4)
+                progress = Progress(label="Task", total=10)
+                progress.advance(4)
                 running = "⠋ Task [#>---]  4/10 00:00:05 (℮ 00:00:08)"
                 columns = cell_width(running)
                 self.assertEqual(progress.view(columns, ASCII_STYLE), [running])
@@ -3204,7 +3399,8 @@ class ProgressTests(TestCase):
             )
         )
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
-            progress = Progress(total=4, current=1, show_elapsed=False)
+            progress = Progress(total=4, show_elapsed=False)
+            progress.advance()
             clock.return_value = 90_000
             self.assertEqual(
                 progress.view(36, style),
@@ -3260,7 +3456,8 @@ class ProgressTests(TestCase):
     def test_progress_can_contribute_to_group_eta_with_its_own_eta_hidden(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
             group = GroupAll(eta_mode=GroupEtaMode.PARALLEL)
-            progress = group.add(Progress(total=10, current=4, show_eta=False))
+            progress = group.add(Progress(total=10, show_eta=False))
+            progress.advance(4)
             clock.return_value = 5
             self.assertEqual(group.eta_seconds(), 7.5)
             self.assertNotIn("℮", progress.view(50, DEFAULT_STYLE)[0])

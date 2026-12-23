@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Resolve slots and measure siblings before rendering a widget tree."""
+
 from typing import Optional
 
 from ansi_footer._widget import Widget
 from ansi_footer.style import Style
-from ansi_footer.widgets.progress import Progress, _progress_lines, _ProgressRow
+from ansi_footer.widgets._bars import ProgressRow, progress_lines
+from ansi_footer.widgets.progress import Progress
 from ansi_footer.widgets.slot import Slot
 
 
@@ -27,7 +30,7 @@ def view_children(
 ) -> list[list[str]]:
     """Measure sibling progress bars together without calling any view twice."""
     blocks: list[list[str]] = []
-    bars: dict[int, _ProgressRow] = {}
+    bars: dict[int, ProgressRow] = {}
     for widget in widgets:
         # A subclass that overrides view() controls its own layout.
         if isinstance(widget, Progress) and type(widget).view is Progress.view:
@@ -39,7 +42,7 @@ def view_children(
                 blocks.append(lines)
 
     if bars:
-        rendered = _progress_lines(list(bars.values()), columns, style)
+        rendered = progress_lines(list(bars.values()), columns, style)
         for index, line in zip(bars, rendered):
             blocks[index].append(line)
     return blocks

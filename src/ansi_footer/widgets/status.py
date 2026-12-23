@@ -1,22 +1,22 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Task messages and group headers with a shared state marker."""
+
 from typing import Optional
 
-from ansi_footer.segment import Segment, cell_width, content_segment, render_segments
+from ansi_footer.segment import cell_width, content_segment, fit_line
 from ansi_footer.style import Style
 from ansi_footer.widgets._state import StatefulWidget, StatusState
-from ansi_footer.widgets.text import fit_segments_with_suffix
 
 
 class Status(StatefulWidget):
-    """Stateful live text widget.
+    """Track a task with a message, a state marker and elapsed time.
 
-    `text` can be a plain value or a `Segment`. Use `Segment` to attach SGR
-    formatting without embedding it in the text value.
-
-    `show_marker` controls the left-side state marker.
-    `show_elapsed` controls the right-side elapsed time counter.
+    Pass plain text or a formatted `Segment`. While the task runs, the
+    marker advances with each frame. Recording an outcome replaces it
+    in place and freezes the timer. Use `show_marker` and `show_elapsed`
+    to control the two indicators independently.
     """
 
     def __init__(
@@ -30,6 +30,7 @@ class Status(StatefulWidget):
         super().__init__(show_marker=show_marker, show_elapsed=show_elapsed)
 
     def update(self, text: object, /) -> None:
+        """Replace the message. A finished task raises `RuntimeError`."""
         with self._lock:
             self._require_running()
             # A user-defined __str__ can finish this widget reentrantly.
@@ -44,53 +45,38 @@ class Status(StatefulWidget):
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
-        return self._view_with_eta(
-            columns,
-            [],
-            style,
-            animation_step=animation_step,
-        )
+        """Render a single row using the supplied frame or the local spinner."""
+        return self._view_with_eta(columns, "", style, animation_step=animation_step)
 
     def _view_with_eta(
         self,
         columns: int,
-        eta: list[Segment],
+        eta: str,
         style: Style,
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
         with self._lock:
-            content_segment = self._content
+            content = self._content
             marker = self._marker_segment(style, animation_step)
             elapsed = self._elapsed.text()
             running = self._state is StatusState.RUNNING
-        content: list[Segment] = []
+        text = content.render()
+        if not cell_width(text):
+            text = ""
         if marker is not None:
-            content.append(marker)
-        if cell_width(content_segment.render()) > 0:
-            if content:
-                content.append(Segment(" "))
-            content.append(content_segment)
-        suffix_segments: list[Segment] = []
-        if elapsed:
-            suffix_segments.append(Segment(elapsed))
-            if eta:
-                eta_width = 1 + cell_width(render_segments(eta))
-                if len(elapsed) + eta_width + bool(content) > columns:
-                    eta = []
-                elif not running:
-                    columns -= eta_width
+            text = marker.render() + (" " + text if text else "")
+
+        # Keep elapsed time in place when a group finishes. On narrow
+        # terminals it takes priority over the estimate.
+        suffix = elapsed
+        if elapsed and eta:
+            extra = 1 + cell_width(eta)
+            if len(elapsed) + extra + bool(text) <= columns:
+                if running:
+                    suffix += " " + eta
                 else:
-                    suffix_segments.append(Segment(" "))
-        if running:
-            suffix_segments.extend(eta)
-        if content and suffix_segments:
-            suffix_segments.insert(0, Segment(" "))
-        return [
-            fit_segments_with_suffix(
-                content,
-                columns,
-                suffix=suffix_segments,
-                style=style,
-            )
-        ]
+                    columns -= extra
+        elif running and eta:
+            suffix = eta
+        return [fit_line(text, columns, suffix=suffix, ellipsis=style.ellipsis)]

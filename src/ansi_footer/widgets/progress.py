@@ -1,178 +1,77 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-from dataclasses import dataclass
+"""Track counts, elapsed time and estimates for a single task."""
+
+from math import isfinite
 from typing import Optional
 
 from ansi_footer._validation import require_non_negative_int, require_positive_int
-from ansi_footer.segment import (
-    cell_width,
-    clip_text,
-    content_segment,
-    fit_text,
-    render_segments,
-)
-from ansi_footer.style import ProgressStyle, Style
-from ansi_footer.widgets._elapsed import format_eta
-from ansi_footer.widgets._eta import eta_segments
+from ansi_footer.segment import cell_width, content_segment
+from ansi_footer.style import Style
+from ansi_footer.widgets._bars import ProgressRow, progress_lines
+from ansi_footer.widgets._elapsed import render_eta
 from ansi_footer.widgets._state import StatefulWidget, StatusState
 
 
-@dataclass(frozen=True)
-class _ProgressRegion:
-    text: str
-    flexible: bool = False
-
-
-@dataclass(frozen=True)
-class _ProgressRow:
-    current: int
-    total: int
-    marker: str
-    label: str
-    unit: str
-    percent: str
-    elapsed: str
-    eta: str
-    eta_width: int
-
-
-def _progress_bar(current: int, total: int, width: int, style: ProgressStyle) -> str:
-    if current == 0:
-        return style.empty.repeat(width)
-    if current == total:
-        return style.filled.repeat(width)
-
-    # Round up partial cells without losing precision for large totals.
-    filled = (current * width + total - 1) // total
-    return (
-        style.filled.repeat(filled - 1)
-        + style.head.render()
-        + style.empty.repeat(width - filled)
-    )
-
-
-def _fit_progress_regions(
-    regions: list[_ProgressRegion],
-    columns: int,
-    *,
-    style: Style,
-) -> str:
-    full_text = "".join(region.text for region in regions)
-    if cell_width(full_text) <= columns:
-        return full_text.rstrip(" ")
-
-    ellipsis = style.ellipsis.render()
-    ellipsis_columns = cell_width(ellipsis)
-    if ellipsis_columns >= columns:
-        return clip_text(ellipsis, columns)
-
-    fitted = ""
-    target_columns = columns - ellipsis_columns
-    for region in regions:
-        candidate = f"{fitted}{region.text}"
-        if cell_width(candidate) <= target_columns:
-            fitted = candidate
-            continue
-
-        if region.flexible:
-            fitted = clip_text(candidate, target_columns)
-        break
-    candidate = f"{fitted}{ellipsis}"
-    if cell_width(candidate) <= columns:
-        return candidate
-    return ellipsis
-
-
-def _eta_seconds(elapsed_seconds: float, current: int, total: int) -> Optional[float]:
-    remaining = total - current
-    if remaining <= 0:
-        return 0
-    if current <= 0 or elapsed_seconds <= 0:
+def _ratio(count: int, divisor: Optional[float]) -> Optional[float]:
+    if divisor is None or divisor <= 0:
         return None
-    return (elapsed_seconds / current) * remaining
+    try:
+        value = count / divisor
+    except OverflowError:
+        # Integer counters can exceed the range of floating-point estimates.
+        return None
+    return value if isfinite(value) else None
 
 
-def _pad(text: str, width: int) -> str:
-    return text + " " * (width - cell_width(text))
+def _estimates(
+    current: int, total: Optional[int], initial: int, elapsed: float
+) -> tuple[Optional[float], Optional[float]]:
+    """Use one sample of work and time for both the rate and the ETA."""
+    processed = current - initial
+    rate = _ratio(processed, elapsed) if processed > 0 else None
+    if total is None:
+        return rate, None
+    remaining = total - current
+    return rate, _ratio(remaining, rate) if remaining else 0
 
 
-def _progress_lines(rows: list[_ProgressRow], columns: int, style: Style) -> list[str]:
-    if columns <= 0:
-        return [""] * len(rows)
-
-    opening = style.progress.open.render()
-    closing = style.progress.close.render()
-    label_width = max(cell_width(row.marker + row.label) for row in rows)
-    if len(rows) > 1:
-        # A long label must not push every sibling's bar off screen.
-        marker_width = max(cell_width(row.marker) for row in rows)
-        label_width = min(label_width, max(marker_width + 1, columns // 2))
-    digits = len(str(max(row.total for row in rows)))
-    unit_width = max(cell_width(row.unit) for row in rows)
-    percent_width = max(len(row.percent) for row in rows)
-    elapsed_width = max(len(row.elapsed) for row in rows)
-    eta_width = max(row.eta_width for row in rows)
-
-    # Keep one bar cell. Drop whole timers, starting with the ETA.
-    fixed_width = (
-        label_width
-        + cell_width(opening)
-        + cell_width(closing)
-        + 2 * digits
-        + len(" /")
-        + unit_width
-        + percent_width
-    )
-    bar_width = max(1, columns - fixed_width)
-    if eta_width + elapsed_width >= bar_width:
-        eta_width = 0
-    if elapsed_width >= bar_width:
-        elapsed_width = 0
-    bar_width -= eta_width + elapsed_width
-
-    lines = []
-    for row in rows:
-        available = label_width - cell_width(row.marker)
-        label = row.label
-        if cell_width(label) > available:
-            label = fit_text(label, available - 1, ellipsis=style.ellipsis) + " "
-        regions = [
-            _ProgressRegion(row.marker),
-            _ProgressRegion(_pad(label, available), flexible=True),
-            _ProgressRegion(opening),
-            _ProgressRegion(
-                _progress_bar(row.current, row.total, bar_width, style.progress)
-            ),
-            _ProgressRegion(closing),
-            _ProgressRegion(f" {row.current:>{digits}}/{row.total:<{digits}}"),
-            _ProgressRegion(_pad(row.unit, unit_width), flexible=True),
-            _ProgressRegion(row.percent.rjust(percent_width)),
-        ]
-        if elapsed_width:
-            regions.append(_ProgressRegion(row.elapsed.rjust(elapsed_width)))
-        if eta_width and row.eta:
-            padding = " " * (eta_width - row.eta_width)
-            regions.append(_ProgressRegion(padding + row.eta))
-        lines.append(_fit_progress_regions(regions, columns, style=style))
-    return lines
+def _format_rate(rate: Optional[float], unit: str) -> str:
+    if rate is None:
+        value = "--.-"
+    elif rate < 0.1:
+        value = "<0.1"
+    else:
+        value = f"{rate:.1f}"
+    return f" {value:>6}{unit}/s"
 
 
-def _validate_current(current: int, total: int) -> int:
+def _validate_current(current: int, total: Optional[int]) -> int:
     current = require_non_negative_int(current, "current")
-    if current > total:
+    if total is not None and current > total:
         raise ValueError("current must be less than or equal to total")
     return current
 
 
 class Progress(StatefulWidget):
-    """Determinate progress widget.
+    """Track a count and draw a bar once the total is known.
+
+    Supply a positive integer `total`, or start with `total=None` and call
+    `set_total()` when the size is known. Both stages share the count and
+    timer. Counters accept plain non-negative integers, excluding booleans.
+    Reaching the total leaves the task running. Record exactly one outcome
+    with a `finish_as_*` method. Later updates raise `RuntimeError`.
 
     `label` and `unit` can be plain values or `Segment` instances. Use
     `Segment` to attach SGR formatting without embedding it in the text value.
+    Pass the count already completed as `current` when resuming work. Only
+    progress made since construction contributes to the estimated speed.
 
     `show_marker` controls the state marker shown before a non-empty label.
+    `show_percent` shows whole percentages, rounded down, for known totals.
     `show_elapsed` controls the right-side elapsed time counter.
+    `show_rate` displays the average number of units per second in this session.
     `show_eta` places the estimate after elapsed time. The bar keeps its width
     when the estimate disappears on finish.
     """
@@ -181,53 +80,80 @@ class Progress(StatefulWidget):
         self,
         *,
         label: object = "",
-        total: int,
+        total: Optional[int],
         current: int = 0,
         unit: object = "",
         show_marker: bool = True,
         show_percent: bool = False,
+        show_rate: bool = False,
         show_eta: bool = True,
         show_elapsed: bool = True,
     ) -> None:
-        total = require_positive_int(total, "total")
+        if total is not None:
+            total = require_positive_int(total, "total")
 
         self._label = content_segment(label)
         self._unit = content_segment(unit)
         super().__init__(show_marker=show_marker, show_elapsed=show_elapsed)
         self._total = total
-        self._current = _validate_current(current, total)
+        self._initial = _validate_current(current, total)
+        self._current = self._initial
         self._show_percent = show_percent
+        self._show_rate = show_rate
         self._show_eta = show_eta
 
     @property
     def current(self) -> int:
+        """Return the completed count, including work done before construction."""
         with self._lock:
             return self._current
 
     @property
-    def total(self) -> int:
+    def total(self) -> Optional[int]:
+        """Return the target count, or `None` until the size is known."""
         with self._lock:
             return self._total
 
+    def set_total(self, total: int) -> None:
+        """Set a previously unknown total, keeping the count and start time.
+
+        A non-positive value or a total below `current` raises `ValueError`.
+        A known total or a finished task raises `RuntimeError`.
+        """
+        with self._lock:
+            self._require_running()
+            if self._total is not None:
+                raise RuntimeError("total is already known")
+            total = require_positive_int(total, "total")
+            _validate_current(self._current, total)
+            self._total = total
+
     def eta_seconds(self) -> Optional[float]:
-        """Return the remaining time, or None if unknown or finished."""
+        """Estimate remaining seconds even when the displayed ETA is hidden.
+
+        Return `None` when the rate or total is unknown or the task has
+        finished. A running task at the target returns zero.
+        """
         with self._lock:
             if self._state is not StatusState.RUNNING:
                 return None
-            return _eta_seconds(
-                self._elapsed.elapsed_seconds(), self._current, self._total
-            )
+            current, total = self._current, self._total
+            elapsed = self._elapsed.elapsed_seconds()
+        _, eta = _estimates(current, total, self._initial, elapsed)
+        return eta
 
     def update(self, current: int, /) -> None:
+        """Set an absolute count between zero and the known total, if any."""
         with self._lock:
             self._require_running()
             self._current = _validate_current(current, self._total)
 
     def advance(self, amount: int = 1) -> None:
+        """Add completed units atomically. Exceeding the total raises `ValueError`."""
         with self._lock:
             self._require_running()
             amount = require_non_negative_int(amount, "amount")
-            if self._current + amount > self._total:
+            if self._total is not None and self._current + amount > self._total:
                 raise ValueError("advance would exceed total")
             self._current += amount
 
@@ -238,23 +164,22 @@ class Progress(StatefulWidget):
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
-        return _progress_lines([self._row(style, animation_step)], columns, style)
+        """Render a count or a bar in the available terminal columns."""
+        return progress_lines([self._row(style, animation_step)], columns, style)
 
-    def _row(self, style: Style, animation_step: Optional[int]) -> _ProgressRow:
+    def _row(self, style: Style, animation_step: Optional[int]) -> ProgressRow:
         with self._lock:
             current = self._current
             total = self._total
-            unit = self._unit
-            label = self._label
-            show_percent = self._show_percent
-            show_eta = self._show_eta
             running = self._state is StatusState.RUNNING
             elapsed_seconds = self._elapsed.elapsed_seconds()
-            elapsed = self._elapsed.text_for(elapsed_seconds)
             marker = self._marker_segment(style, animation_step)
 
-        label_text = label.render()
-        unit_text = unit.render()
+        elapsed = self._elapsed.text_for(elapsed_seconds)
+        rate, remaining = _estimates(current, total, self._initial, elapsed_seconds)
+        label_text = self._label.render()
+        unit_text = self._unit.render()
+        unit_text = f" {unit_text}" if cell_width(unit_text) else ""
         marker_text = ""
         if cell_width(label_text) > 0:
             if marker is not None:
@@ -265,17 +190,19 @@ class Progress(StatefulWidget):
             label_text = ""
 
         eta_text = ""
-        if show_eta:
-            eta = format_eta(_eta_seconds(elapsed_seconds, current, total))
-            eta_text = " " + render_segments(eta_segments(style.eta, eta))
+        if self._show_eta and total is not None:
+            eta_text = " " + render_eta(remaining, style.eta)
 
-        return _ProgressRow(
+        return ProgressRow(
             current=current,
             total=total,
             marker=marker_text,
             label=label_text,
-            unit=f" {unit_text}" if cell_width(unit_text) else "",
-            percent=f" {current * 100 // total:3}%" if show_percent else "",
+            unit=unit_text,
+            percent=f" {current * 100 // total:3}%"
+            if self._show_percent and total is not None
+            else "",
+            rate=_format_rate(rate, unit_text) if self._show_rate else "",
             elapsed=f" {elapsed}" if elapsed else "",
             eta=eta_text if running else "",
             eta_width=cell_width(eta_text),

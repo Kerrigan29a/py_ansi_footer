@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Measure, clip and format trusted text in terminal cells."""
+
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Literal, TypeVar
 
@@ -20,7 +21,6 @@ _SGR_PATTERN = r"(?:\033\[|\x9b)[0-9:;]*m"
 _SGR = re.compile(_SGR_PATTERN)
 _SGR_WRAPPER = re.compile(f"(?:{_SGR_PATTERN})*")
 _FULL_SGR_RESET = re.compile(r"(?:\033\[|\x9b)(?:0)?m")
-_SGR_RESET = RESET_FORMAT
 
 
 def _require_sgr_wrapper(value: str, *, name: str) -> None:
@@ -30,7 +30,13 @@ def _require_sgr_wrapper(value: str, *, name: str) -> None:
 
 @dataclass(frozen=True)
 class Segment:
-    """Plain text with optional SGR formatting wrappers."""
+    """Keep trusted single-line text separate from SGR formatting.
+
+    `text` must be free of ANSI introducers. `prefix` and `suffix` accept
+    complete Select Graphic Rendition sequences, such as a foreground
+    color or a reset. Invalid wrappers raise `ValueError`. Keep tabs,
+    newlines and other control characters out of the text.
+    """
 
     text: str
     prefix: str = ""
@@ -43,9 +49,11 @@ class Segment:
         _require_sgr_wrapper(self.suffix, name="Segment.suffix")
 
     def render(self) -> str:
+        """Return formatted text, adding a full reset if formatting is active."""
         return self.repeat(1)
 
     def repeat(self, count: int) -> str:
+        """Repeat the text inside one pair of wrappers, or return an empty string."""
         if count <= 0:
             return ""
         text = self.text * count
@@ -54,20 +62,19 @@ class Segment:
         return contain_sgr(f"{self.prefix}{text}{self.suffix}")
 
     def with_format(self: _SegmentT, prefix: str = "", suffix: str = "") -> _SegmentT:
+        """Copy the text with new wrappers. Omit both to clear formatting."""
         return replace(self, prefix=prefix, suffix=suffix)
 
 
 def content_segment(content: object, /) -> Segment:
+    """Keep an existing segment or convert a value to plain text."""
     if isinstance(content, Segment):
         return content
     return Segment(str(content))
 
 
-def render_segments(segments: Iterable[Segment]) -> str:
-    return "".join(segment.render() for segment in segments)
-
-
 def cell_width(text: str) -> int:
+    """Measure terminal cells, counting ambiguous characters as one cell."""
     return wcwidth.width(
         text,
         control_codes=_CONTROL_CODES,
@@ -78,13 +85,15 @@ def cell_width(text: str) -> int:
 
 
 def contain_sgr(text: str) -> str:
+    """End any SGR run with a full reset to protect the next segment."""
     sgr_sequences = _SGR.findall(text)
     if sgr_sequences and not _FULL_SGR_RESET.fullmatch(sgr_sequences[-1]):
-        return f"{text}{_SGR_RESET}"
+        return f"{text}{RESET_FORMAT}"
     return text
 
 
 def clip_text(text: str, columns: int) -> str:
+    """Clip to whole graphemes and close any SGR run left open at the cut."""
     if columns <= 0:
         return ""
     clipped = wcwidth.clip(
@@ -101,6 +110,7 @@ def clip_text(text: str, columns: int) -> str:
 
 
 def fit_text(text: str, columns: int, *, ellipsis: Segment) -> str:
+    """Fit text in the available cells, adding an ellipsis only when clipped."""
     if columns <= 0:
         return ""
     if cell_width(text) <= columns:
@@ -118,3 +128,18 @@ def fit_text(text: str, columns: int, *, ellipsis: Segment) -> str:
             return candidate
         content_columns -= 1
     return clip_text(rendered_ellipsis, columns)
+
+
+def fit_line(text: str, columns: int, *, suffix: str, ellipsis: Segment) -> str:
+    """Fit text beside a right-aligned suffix that must stay intact."""
+    if not suffix:
+        return fit_text(text, columns, ellipsis=ellipsis)
+    if cell_width(text):
+        suffix = " " + suffix
+    else:
+        text = ""
+    available = columns - cell_width(suffix)
+    if available < 0:
+        return clip_text(ellipsis.render(), columns)
+    fitted = fit_text(text, available, ellipsis=ellipsis)
+    return fitted + " " * (available - cell_width(fitted)) + suffix

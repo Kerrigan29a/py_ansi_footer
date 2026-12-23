@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
+"""Replace a subtree without changing the order of its siblings."""
+
 from threading import Lock
 from typing import Optional
 
@@ -9,19 +11,29 @@ from ansi_footer.style import Style
 
 
 class Slot:
-    """Stable visual position whose widget can change over time."""
+    """Hold a place for a widget that may change between frames.
+
+    A new slot is empty. Only its current occupant participates in an
+    aggregate group. Keep the widget tree acyclic.
+    """
 
     def __init__(self) -> None:
         self._widget: Optional[Widget] = None
         self._lock = Lock()
 
     def set(self, widget: WidgetT) -> WidgetT:
+        """Replace the occupant and return the new widget.
+
+        The previous widget keeps its state and may finish drawing a frame
+        already in progress. Passing this slot itself raises `ValueError`.
+        """
         if widget is self:
             raise ValueError("slot cannot contain itself")
         self._replace(widget)
         return widget
 
     def clear(self) -> None:
+        """Remove the occupant without stopping its work or changing its state."""
         self._replace(None)
 
     def _replace(self, widget: Optional[Widget]) -> None:
@@ -46,6 +58,7 @@ class Slot:
         *,
         animation_step: Optional[int] = None,
     ) -> list[str]:
+        """Forward the width, style and frame to the occupant, or return no rows."""
         widget = self._snapshot()
         if widget is None:
             return []
