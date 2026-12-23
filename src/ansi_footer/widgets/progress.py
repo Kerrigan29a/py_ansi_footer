@@ -47,6 +47,25 @@ def _format_rate(rate: Optional[float], unit: str) -> str:
     return f" {value:>6}{unit}/s"
 
 
+def _byte_scale(size: int) -> tuple[int, str]:
+    """Choose one binary unit for both sides of the counter."""
+    scale = 1
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"):
+        if size < scale * 1024:
+            return scale, f" {unit}"
+        scale *= 1024
+    return scale, " YiB"
+
+
+def _format_count(count: int, scale: int) -> str:
+    if scale == 1:
+        return str(count)
+    # Round to the nearest tenth without converting large integers to floats.
+    tenths = (count * 10 + scale // 2) // scale
+    whole, fraction = divmod(tenths, 10)
+    return f"{whole}.{fraction}"
+
+
 def _validate_current(current: int, total: Optional[int]) -> int:
     current = require_non_negative_int(current, "current")
     if total is not None and current > total:
@@ -68,6 +87,11 @@ class Progress(StatefulWidget):
     Pass the count already completed as `current` when resuming work. Only
     progress made since construction contributes to the estimated speed.
 
+    Set `scale_bytes=True` to report raw bytes and display binary units.
+    The total chooses the unit, or the current count until the total is
+    known. Bytes remain integers. KiB through YiB show one decimal place.
+    A nonempty `unit` with `scale_bytes=True` raises `ValueError`.
+
     `show_marker` controls the state marker shown before a non-empty label.
     `show_percent` shows whole percentages, rounded down, for known totals.
     `show_elapsed` controls the right-side elapsed time counter.
@@ -83,6 +107,7 @@ class Progress(StatefulWidget):
         total: Optional[int],
         current: int = 0,
         unit: object = "",
+        scale_bytes: bool = False,
         show_marker: bool = True,
         show_percent: bool = False,
         show_rate: bool = False,
@@ -94,6 +119,9 @@ class Progress(StatefulWidget):
 
         self._label = content_segment(label)
         self._unit = content_segment(unit)
+        if scale_bytes and self._unit.text:
+            raise ValueError("scale_bytes cannot be combined with a nonempty unit")
+        self._scale_bytes = scale_bytes
         super().__init__(show_marker=show_marker, show_elapsed=show_elapsed)
         self._total = total
         self._initial = _validate_current(current, total)
@@ -198,8 +226,14 @@ class Progress(StatefulWidget):
         elapsed = self._elapsed.text_for(elapsed_seconds)
         rate, remaining = _estimates(current, total, self._initial, elapsed_seconds)
         label_text = label.render()
-        unit_text = self._unit.render()
-        unit_text = f" {unit_text}" if cell_width(unit_text) else ""
+        scale = 1
+        if self._scale_bytes:
+            scale, unit_text = _byte_scale(total if total is not None else current)
+            if rate is not None:
+                rate /= scale
+        else:
+            unit_text = self._unit.render()
+            unit_text = f" {unit_text}" if cell_width(unit_text) else ""
         marker_text = ""
         if cell_width(label_text) > 0:
             if marker is not None:
@@ -216,9 +250,12 @@ class Progress(StatefulWidget):
         return ProgressRow(
             current=current,
             total=total,
+            count_text=_format_count(current, scale),
+            total_text=_format_count(total, scale) if total is not None else "",
             marker=marker_text,
             label=label_text,
             unit=unit_text,
+            unit_required=self._scale_bytes,
             percent=f" {current * 100 // total:3}%"
             if self._show_percent and total is not None
             else "",

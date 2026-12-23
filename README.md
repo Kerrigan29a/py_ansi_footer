@@ -206,6 +206,20 @@ A bar with `unit="MiB"` reports MiB/s. The initial count is excluded.
 The speed stays unknown until the first measured advance. It freezes on
 finish and is the first column omitted in a narrow terminal.
 
+For downloads, pass `scale_bytes=True` and supply every count in bytes.
+The total sets the unit for the count, target and speed. With an unknown
+total the current count sets it. Bytes display as integers, larger units
+as tenths of a KiB, MiB, GiB and so on. Leave `unit` empty in this mode.
+An ordinary `unit="B"` still shows the original integer counts.
+
+```python
+from ansi_footer import Progress
+
+download = Progress(total=15_944_025, scale_bytes=True, show_percent=True)
+download.update(15_944_024)  # 15.2/15.2 MiB   99%
+download.advance()           # 15.2/15.2 MiB  100%
+```
+
 At the total, `eta_seconds()` returns zero until the bar finishes. After
 any outcome it returns `None`. The ETA disappears while the bar and elapsed
 time stay in place. Passing `show_eta=False` hides the estimate on this

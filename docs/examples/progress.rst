@@ -56,8 +56,10 @@ should be close because both have 30 MiB left at the same measured speed.
 Reading the rate
 ----------------
 
-Now both transfers run for 40 iterations, but the first advances three
-MiB at a time. Compare the rate column once a few samples have arrived.
+Now both transfers report exact byte counts. With `scale_bytes=True`,
+the bar chooses a binary unit from the total. Both transfers run for
+40 iterations, but the first advances three MiB at a time. Compare the
+rate column once a few samples have arrived.
 
 .. literalinclude:: ../../examples/rate.py
    :language: python

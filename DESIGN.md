@@ -141,6 +141,11 @@ On the smallest screens a complete value can occupy the entire row.
 The next frame measures the current widgets again, so a resize or slot
 replacement needs no cached widths.
 
+In byte mode each snapshot keeps the integer counts for bar fill and
+percentage alongside the formatted numbers used to measure columns.
+The current count, target and speed share a binary scale. A scaled
+number always keeps its unit, even when a sibling can drop its own.
+
 Every bar uses `ProgressStyle.head` where a thick stroke meets the thin
 track. The head replaces one filled cell and keeps the bar the same width.
 The Unicode styles draw `━╸─` at this boundary.

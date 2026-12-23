@@ -16,14 +16,25 @@ class ProgressRow:
 
     current: int
     total: Optional[int]
+    count_text: str
+    total_text: str
     marker: str
     label: str
     unit: str
+    unit_required: bool
     percent: str
     rate: str
     elapsed: str
     eta: str
     eta_width: int
+
+    def compact_value(self) -> str:
+        """Keep a scaled quantity and its unit together even without a label."""
+        if self.percent:
+            return self.percent
+        count = self.count_text.rjust(len(self.total_text))
+        unit = self.unit if self.unit_required else ""
+        return f" {count}/{self.total_text}{unit}"
 
 
 def bar_cells(current: int, total: int, width: int) -> tuple[int, bool, int]:
@@ -53,13 +64,13 @@ def _pad(text: str, width: int) -> str:
 
 def _count_line(row: ProgressRow, columns: int, style: Style) -> str:
     # Keep the count readable even when its label is long.
-    number = str(row.current)
+    number = row.count_text
     if len(number) > columns:
         return style.ellipsis.render()
     count = number + row.unit
     count_width = cell_width(count)
     if count_width > columns:
-        return number
+        return style.ellipsis.render() if row.unit_required else number
     label = row.marker + row.label
     text = label + count
     available = columns - cell_width(text)
@@ -89,7 +100,7 @@ class _BarLayout:
         if len(bars) > 1:
             # One long label must not push every sibling's bar off screen.
             self.label = min(self.label, max(marker + 1, columns // 2))
-        self.digits = max(len(str(row.total)) for row in bars)
+        self.count_width = max(len(row.total_text) for row in bars)
         self.unit = max(cell_width(row.unit) for row in bars)
         self.percent = max(len(row.percent) for row in bars)
         self.rate = max(cell_width(row.rate) for row in bars)
@@ -97,7 +108,7 @@ class _BarLayout:
         self.eta = max(row.eta_width for row in bars)
 
         available = columns - cell_width(self.opening + self.closing)
-        self.numbers = 2 * self.digits + len(" /") + self.unit + self.percent
+        self.numbers = 2 * self.count_width + len(" /") + self.unit + self.percent
         # Keep one bar cell. Drop rate first, then ETA, then elapsed time.
         room = available - self.label - self.numbers
         if self.rate + self.eta + self.elapsed >= room:
@@ -108,16 +119,16 @@ class _BarLayout:
             self.elapsed = 0
         if self.label + self.numbers >= available:
             self.numbers -= self.unit
-            self.unit = 0
+            self.unit = max(
+                cell_width(row.unit) if row.unit_required else 0 for row in bars
+            )
+            self.numbers += self.unit
 
         # A requested percentage can stand in for the ratio. Siblings
         # without percentages keep their own counts in the same column.
         self.compact = self.percent > 0 and self.label + self.numbers >= available
         if self.compact:
-            self.numbers = max(
-                len(row.percent) or (2 * len(str(row.total)) + len(" /"))
-                for row in bars
-            )
+            self.numbers = max(cell_width(row.compact_value()) for row in bars)
         self.label = min(self.label, available - self.numbers - 1)
         if self.label <= marker:
             self.label = 0
@@ -128,8 +139,8 @@ class _BarLayout:
     def _minimal(self, row: ProgressRow) -> str:
         """Fit one complete value when there is no room for a shared bar."""
         assert row.total is not None
-        value = row.percent.strip() or f"{row.current}/{row.total}"
-        if len(value) <= self.columns:
+        value = row.compact_value().lstrip(" ")
+        if cell_width(value) <= self.columns:
             return value
         if row.label and cell_width(row.marker) < self.columns:
             return fit_text(
@@ -158,12 +169,13 @@ class _BarLayout:
         track = _progress_bar(row.current, row.total, self.bar, self.style.progress)
         line = _pad(label, self.label) + self.opening + track + self.closing
         if self.compact:
-            value = row.percent or f" {row.current}/{row.total}"
-            return line + value.rjust(self.numbers)
+            value = row.compact_value()
+            return line + " " * (self.numbers - cell_width(value)) + value
 
-        line += f" {row.current:>{self.digits}}/{row.total:<{self.digits}}"
+        line += f" {row.count_text:>{self.count_width}}/{row.total_text:<{self.count_width}}"
         if self.unit:
-            line += _pad(row.unit, self.unit)
+            unit = row.unit if cell_width(row.unit) <= self.unit else ""
+            line += _pad(unit, self.unit)
         line += row.percent.rjust(self.percent)
         if self.rate:
             line += _pad(row.rate, self.rate)
