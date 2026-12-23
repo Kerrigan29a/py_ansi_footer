@@ -36,6 +36,7 @@ from ansi_footer.style import (
 )
 from ansi_footer.segment import Segment
 from ansi_footer.terminal import has_dark_background
+from ansi_footer.widgets._elapsed import format_elapsed, format_eta
 from ansi_footer.widgets import (
     Group,
     GroupAll,
@@ -55,6 +56,8 @@ __all__ = [
     "DEFAULT_STYLE",
     "Footer",
     "EtaStyle",
+    "format_elapsed",
+    "format_eta",
     "Group",
     "GroupAll",
     "GroupAny",

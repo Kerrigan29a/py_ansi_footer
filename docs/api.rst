@@ -36,6 +36,13 @@ Tasks and progress
 
 .. autoclass:: Subtotals
 
+Time formatting
+---------------
+
+.. autofunction:: format_elapsed
+
+.. autofunction:: format_eta
+
 Composition
 -----------
 

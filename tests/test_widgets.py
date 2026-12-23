@@ -19,6 +19,8 @@ from ansi_footer import (
     DarkStyle,
     DEFAULT_STYLE,
     EtaStyle,
+    format_elapsed,
+    format_eta,
     LightStyle,
     ProgressStyle,
     Segment,
@@ -28,7 +30,6 @@ from ansi_footer import (
 )
 from ansi_footer.segment import cell_width, clip_text, fit_text
 from ansi_footer.style import fg_8bit
-from ansi_footer.widgets._elapsed import format_elapsed, format_eta
 from ansi_footer.widgets import (
     Group,
     GroupAll,
@@ -488,6 +489,8 @@ class TextTests(TestCase):
 
         self.assertEqual(text.view(20, DEFAULT_STYLE), ["Ready"])
 
+
+class DurationTests(TestCase):
     def test_elapsed_uses_days_when_needed(self) -> None:
         self.assertEqual(format_elapsed(0), "00:00:00")
         self.assertEqual(format_elapsed(3661), "01:01:01")
@@ -505,6 +508,36 @@ class TextTests(TestCase):
         self.assertEqual(format_eta(3661.2), "01:01:02")
         self.assertEqual(format_eta(90_061.2), "1d 01:01:02")
 
+    def test_clock_boundaries_round_in_opposite_directions(self) -> None:
+        for seconds, elapsed, remaining in (
+            (0.6 + 0.6, "00:00:01", "00:00:02"),
+            (59.99, "00:00:59", "00:01:00"),
+            (3599.99, "00:59:59", "01:00:00"),
+            (86399.99, "23:59:59", "1d 00:00:00"),
+            (86400, "1d 00:00:00", "1d 00:00:00"),
+        ):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(format_elapsed(seconds), elapsed)
+                self.assertEqual(format_eta(seconds), remaining)
+
+    def test_only_eta_accepts_unknown_time(self) -> None:
+        unknown: Any = None
+        with self.assertRaises(TypeError):
+            format_elapsed(unknown)
+        self.assertEqual(format_eta(unknown), "--:--:--")
+
+    def test_rejects_invalid_durations(self) -> None:
+        wrong_types: list[Any] = [True, False, "1", object()]
+        for formatter in (format_elapsed, format_eta):
+            for value in wrong_types:
+                with self.subTest(formatter=formatter, value=value):
+                    with self.assertRaises(TypeError):
+                        formatter(value)
+            for number in (-0.1, float("inf"), float("-inf"), float("nan")):
+                with self.subTest(formatter=formatter, value=number):
+                    with self.assertRaises(ValueError):
+                        formatter(number)
+
 
 class StyleTests(TestCase):
     def test_root_namespace_reexports_public_api_only(self) -> None:
@@ -516,6 +549,8 @@ class StyleTests(TestCase):
                 "DEFAULT_STYLE",
                 "Footer",
                 "EtaStyle",
+                "format_elapsed",
+                "format_eta",
                 "Group",
                 "GroupAll",
                 "GroupAny",

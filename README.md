@@ -107,6 +107,7 @@ Import the following names from `ansi_footer`.
 | Purpose | Names |
 | --- | --- |
 | Display and terminal | `Footer`, `PresentationError`, `has_dark_background` |
+| Time formatting | `format_elapsed`, `format_eta` |
 | Periodic rendering | `auto_refresh` |
 | Content | `Text`, `Status`, `StatusState`, `Progress`, `Subtotals`, `Segment` |
 | Composition | `Slot`, `Group`, `GroupAll`, `GroupAny`, `GroupEtaMode` |
@@ -316,6 +317,10 @@ estimate, the group ETA is unknown. Once all participants finish, it is
 zero until the group closes. A closed group returns `None`.
 
 ## Custom widgets
+
+Use `format_elapsed(seconds)` and `format_eta(seconds)` to match the
+built-in clocks. Sum durations before formatting. Elapsed time rounds down
+and remaining time rounds up. Pass `None` for an unknown ETA.
 
 Implement `view(columns, style, *, animation_step=None)`. Return a list of
 strings that fit the supplied column budget, one string per terminal row.
