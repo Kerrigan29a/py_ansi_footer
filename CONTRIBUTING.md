@@ -14,8 +14,17 @@ terminal behavior such as character width or grapheme clipping.
 
 ## Development
 
-Use Python 3.9 or newer. From the checkout, create an environment and run
-the local checks. The activation command below is for a POSIX shell.
+Use Python 3.9 or newer. With GNU Make and a POSIX shell, run `make` from
+the repository root. It prepares `.venv` and runs the local checks. To
+choose an interpreter for a new environment, use `make setup PYTHON=python3.14`.
+See `Makefile` for individual tasks, including
+`make demo EXAMPLE=subtotals STYLE=dark`.
+
+`make clean` removes `build/`, `dist/`, and local Python caches.
+`make clean-all` (alias `make cleanall`) also removes `.venv/`.
+Keep working notes and prototypes outside these directories.
+
+To run the checks directly, use the following commands in a POSIX shell.
 
 ```console
 python -m venv .venv
