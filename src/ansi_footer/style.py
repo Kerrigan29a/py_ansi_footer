@@ -51,29 +51,31 @@ def _require_single_cell_grapheme(segment: Segment, *, name: str) -> None:
 
 @dataclass(frozen=True)
 class StatusStyle:
-    """Animation frames and outcome markers that occupy the same space.
+    """Pending, running and outcome markers that occupy the same space.
 
-    Supply a non-empty tuple of running frames and one marker for each
-    outcome. All markers must have the same positive width in terminal
-    cells so changing state leaves the message in place.
+    The pending marker stays still. Supply a non-empty tuple of running
+    frames and one marker for each outcome. All markers must have the
+    same positive width in terminal cells so the message stays in place.
     """
 
     running: tuple[Segment, ...]
     success: Segment
     failure: Segment
     interrupted: Segment
+    pending: Segment = Segment("•")
 
     def __post_init__(self) -> None:
         if not self.running:
             raise ValueError("running must not be empty")
         _require_common_positive_width(
-            (*self.running, self.success, self.failure, self.interrupted),
+            (self.pending, *self.running, self.success, self.failure, self.interrupted),
             name="StatusStyle",
         )
 
     def with_format(
         self: _StatusStyleT,
         *,
+        pending: Optional[Format] = None,
         running: Optional[Format] = None,
         success: Optional[Format] = None,
         failure: Optional[Format] = None,
@@ -86,6 +88,7 @@ class StatusStyle:
         """
         return replace(
             self,
+            pending=_formatted(self.pending, pending),
             running=tuple(_formatted(frame, running) for frame in self.running),
             success=_formatted(self.success, success),
             failure=_formatted(self.failure, failure),
@@ -274,6 +277,7 @@ class ASCIIStyle(Style):
         close=Segment(""),
     )
     status: StatusStyle = StatusStyle(
+        pending=Segment("o"),
         running=(Segment("|"), Segment("/"), Segment("-"), Segment("\\")),
         success=Segment("+"),
         failure=Segment("-"),
@@ -308,6 +312,7 @@ class DarkStyle(Style):
 
     progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(empty=_DARK_MUTED)
     status: StatusStyle = DEFAULT_STYLE.status.with_format(
+        pending=_DARK_MUTED,
         running=_color(32),
         success=_color(34),
         failure=_color(160),
@@ -323,6 +328,7 @@ class LightStyle(Style):
 
     progress: ProgressStyle = DEFAULT_STYLE.progress.with_format(empty=_LIGHT_MUTED)
     status: StatusStyle = DEFAULT_STYLE.status.with_format(
+        pending=_LIGHT_MUTED,
         running=_color(25),
         success=_color(28),
         failure=_color(124),

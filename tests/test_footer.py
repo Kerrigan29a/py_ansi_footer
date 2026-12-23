@@ -398,7 +398,7 @@ class FooterTests(TestCase):
     def test_render_reserves_bottom_terminal_lines(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Ready", show_elapsed=False))
+        footer.add(Status("Ready", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -432,6 +432,30 @@ class FooterTests(TestCase):
             )
             footer.render()
             self.assertEqual((stream.write_calls, stream.flush_calls), (3, 3))
+
+    def test_pending_rows_stay_still_until_their_own_start(self) -> None:
+        stream = TerminalStringIO()
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}),
+            Footer(stream=stream) as footer,
+        ):
+            root = footer.add(
+                Group("Install", show_marker=False, show_elapsed=False)
+            ).start()
+            task = root.add(Status("Verify", show_elapsed=False))
+            root.add(Progress(label="Extract", total=10))
+            footer.render()
+            initial = stream.getvalue()
+            self.assertIn("├ • Verify", initial)
+            self.assertIn("╰ • Extract", initial)
+            footer.render()
+            self.assertEqual(stream.getvalue(), initial)
+
+            task.start()
+            footer.render()
+            update = stream.getvalue()[len(initial) :]
+            self.assertIn("├ ⠹ Verify", update)
+            self.assertNotIn("Extract", update)
 
     def test_unchanged_frame_still_advances_animation_and_clear_invalidates_it(
         self,
@@ -536,8 +560,8 @@ class FooterTests(TestCase):
     def test_render_draws_widgets_in_added_order_from_top_to_bottom(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Status", show_elapsed=False))
-        footer.add(Status("Progress", show_elapsed=False))
+        footer.add(Status("Status", show_elapsed=False)).start()
+        footer.add(Status("Progress", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -554,10 +578,14 @@ class FooterTests(TestCase):
     def test_live_and_final_progress_rows_share_the_same_bar_columns(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, style=ASCIIStyle(), clear_on_exit=False)
-        first = footer.add(Progress(label="A", current=5, total=5, show_elapsed=False))
+        first = footer.add(
+            Progress(label="A", current=5, total=5, show_elapsed=False)
+        ).start()
         footer.add(Text("Details", show_elapsed=False))
-        second = footer.add(Slot()).set(
-            Progress(label="Long", current=100, total=100, show_elapsed=False)
+        second = (
+            footer.add(Slot())
+            .set(Progress(label="Long", current=100, total=100, show_elapsed=False))
+            .start()
         )
         with patch.dict(os.environ, {"COLUMNS": "36", "LINES": "8"}):
             footer.render()
@@ -579,12 +607,12 @@ class FooterTests(TestCase):
     def test_render_uses_one_step_for_existing_and_late_slot_widgets(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Existing", show_elapsed=False))
+        footer.add(Status("Existing", show_elapsed=False)).start()
         slot = footer.add(Slot())
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
-            slot.set(Status("Late", show_elapsed=False))
+            slot.set(Status("Late", show_elapsed=False)).start()
             start = len(stream.getvalue())
             footer.render()
 
@@ -595,14 +623,14 @@ class FooterTests(TestCase):
     def test_render_shares_step_with_nested_group_and_slot_content(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        group = footer.add(Group("Group", show_elapsed=False))
-        group.add(Status("Existing", show_elapsed=False))
+        group = footer.add(Group("Group", show_elapsed=False)).start()
+        group.add(Status("Existing", show_elapsed=False)).start()
         slot = group.add(Slot())
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "8"}):
             footer.render()
             footer.render()
-            slot.set(Status("Late", show_elapsed=False))
+            slot.set(Status("Late", show_elapsed=False)).start()
             start = len(stream.getvalue())
             footer.render()
 
@@ -616,8 +644,8 @@ class FooterTests(TestCase):
         second_stream = TerminalStringIO()
         first = Footer(stream=first_stream, clear_on_exit=False)
         second = Footer(stream=second_stream, clear_on_exit=False)
-        first.add(Status("First", show_elapsed=False))
-        second.add(Status("Second", show_elapsed=False))
+        first.add(Status("First", show_elapsed=False)).start()
+        second.add(Status("Second", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             first.render()
@@ -651,7 +679,7 @@ class FooterTests(TestCase):
 
     def test_custom_widget_can_forward_step_across_threads(self) -> None:
         stream = TerminalStringIO()
-        status = Status("Threaded", show_elapsed=False)
+        status = Status("Threaded", show_elapsed=False).start()
         self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠋ Threaded"])
         self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠙ Threaded"])
         footer = Footer(stream=stream, clear_on_exit=False)
@@ -677,7 +705,7 @@ class FooterTests(TestCase):
                 )
             ),
         )
-        footer.add(Status("Ready", show_elapsed=False))
+        footer.add(Status("Ready", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -1525,7 +1553,7 @@ class FooterTests(TestCase):
     def test_render_retries_conservatively_after_same_height_failure(self) -> None:
         stream = FaultyTerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Status", show_elapsed=False))
+        footer.add(Status("Status", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -1624,7 +1652,7 @@ class FooterTests(TestCase):
     def test_render_completes_short_first_write(self) -> None:
         stream = FaultyTerminalStringIO(short_write_at=1)
         footer = Footer(stream=stream)
-        footer.add(Status("Status", show_elapsed=False))
+        footer.add(Status("Status", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.render()
@@ -1912,7 +1940,7 @@ class FooterTests(TestCase):
     def test_title_can_be_set_without_occupying_footer_lines(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Ready", show_elapsed=False))
+        footer.add(Status("Ready", show_elapsed=False)).start()
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             footer.set_title("Value 3")
@@ -1999,7 +2027,7 @@ class FooterTests(TestCase):
 
         with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
             with Footer(stream=stream) as footer:
-                status = footer.add(Status("Running", show_elapsed=False))
+                status = footer.add(Status("Running", show_elapsed=False)).start()
                 footer.render()
 
         self.assertEqual(status.view(80, DEFAULT_STYLE), ["⠋ Running"])
@@ -2246,7 +2274,7 @@ class FooterTests(TestCase):
             patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
             Footer(stream=stream, clear_on_exit=False) as footer,
         ):
-            footer.add(Status("Running", show_elapsed=False))
+            footer.add(Status("Running", show_elapsed=False)).start()
             footer.render()
 
         self.assertTrue(stream.getvalue().endswith(CLEAR_LAST_ROW + "\n⠙ Running\n"))

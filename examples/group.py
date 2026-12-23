@@ -10,21 +10,25 @@ from _demo import parse_style_argument, pause
 
 def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
-        install = footer.add(Group("Install CLI"))
+        install = footer.add(Group("Install CLI")).start()
         archive = install.add(Group("Package"))
         download = archive.add(Progress(label="Download", total=24, unit="MiB"))
+        verify = archive.add(Status("Verify files"))
+        cache = install.add(Status("Save optional cache"))
 
         with auto_refresh(footer):
+            archive.start()
+            download.start()
             for _ in range(24):
                 pause(0.08)
                 download.advance()
             download.finish_as_success()
-            verify = archive.add(Status("Verify files"))
+            verify.start()
             pause(0.6)
             verify.finish_as_success()
             archive.finish_as_success()
 
-            cache = install.add(Status("Save optional cache"))
+            cache.start()
             pause(0.7)
             cache.finish_as_failure()
             install.update("Installed without cache")

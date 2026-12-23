@@ -20,7 +20,7 @@ def demo(style: Style) -> None:
                 show_percent=True,
                 show_rate=True,
             )
-        )
+        ).start()
         patch = footer.add(
             Progress(
                 label="Patch",
@@ -29,7 +29,7 @@ def demo(style: Style) -> None:
                 show_percent=True,
                 show_rate=True,
             )
-        )
+        ).start()
         footer.render()
         for _ in range(32):
             pause(0.1)

@@ -64,7 +64,7 @@ class LayoutProperties(TestCase):
 
     @patch("ansi_footer.widgets._elapsed.monotonic", return_value=0)
     def test_optional_fields_never_take_the_last_bar_cell(self, _clock: object) -> None:
-        bar = Progress(total=10, current=4, show_rate=True)
+        bar = Progress(total=10, current=4, show_rate=True).start()
         for width in range(7, 51):
             row = bar.view(width, ASCIIStyle())[0]
             self.assertRegex(row, r"^#+\.*  4/10", (width, row))
@@ -74,7 +74,7 @@ class LayoutProperties(TestCase):
     def test_unknown_total_uses_exact_fits_for_rate_and_time(
         self, _clock: object
     ) -> None:
-        counter = Progress(total=None, current=4, show_rate=True)
+        counter = Progress(total=None, current=4, show_rate=True).start()
         for expected in ("4", "4 00:00:00", "4   --.-/s 00:00:00"):
             self.assertEqual(counter.view(len(expected), ASCIIStyle()), [expected])
 
@@ -92,10 +92,10 @@ class LayoutProperties(TestCase):
 
     def test_sibling_timers_align_even_across_a_day_boundary(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as clock:
-            group = Group(show_elapsed=False)
-            first = group.add(Progress(total=10, label="A"))
+            group = Group(show_elapsed=False).start()
+            first = group.add(Progress(total=10, label="A")).start()
             clock.return_value = 86400
-            second = group.add(Progress(total=10, label="B"))
+            second = group.add(Progress(total=10, label="B")).start()
             first.advance()
             second.advance(7)
             clock.return_value = 86402

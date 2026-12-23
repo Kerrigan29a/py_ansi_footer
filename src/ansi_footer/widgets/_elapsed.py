@@ -11,26 +11,32 @@ from ansi_footer.style import EtaStyle
 
 
 class ElapsedTimer:
-    """Read a monotonic clock until the task records an outcome."""
+    """Measure a single span of work, excluding time in the queue."""
 
     def __init__(self, *, show_elapsed: bool) -> None:
         self._show_elapsed = show_elapsed
-        self._started_at = monotonic()
+        self._started_at: Optional[float] = None
         self._finished_at: Optional[float] = None
 
+    def start(self) -> None:
+        self._started_at = monotonic()
+
     def stop(self) -> None:
-        if self._finished_at is None:
+        if self._started_at is not None and self._finished_at is None:
             self._finished_at = monotonic()
 
     def text(self) -> str:
-        return self.text_for(self.elapsed_seconds())
+        seconds = self.elapsed_seconds()
+        return self.text_for(seconds) if seconds is not None else ""
 
     def text_for(self, seconds: float) -> str:
         if not self._show_elapsed:
             return ""
         return format_elapsed(seconds)
 
-    def elapsed_seconds(self) -> float:
+    def elapsed_seconds(self) -> Optional[float]:
+        if self._started_at is None:
+            return None
         ended_at = self._finished_at if self._finished_at is not None else monotonic()
         return max(0, ended_at - self._started_at)
 

@@ -13,11 +13,13 @@ def demo(style: Style) -> None:
         footer.add(Text("Photo library"))
         stage = footer.add(Slot())
         with auto_refresh(footer):
-            scan = stage.set(Status("Finding images"))
+            scan = stage.set(Status("Finding images")).start()
             pause(0.9)
             scan.finish_as_success()
 
-            resize = stage.set(Progress(label="Resizing", total=20, unit="images"))
+            resize = stage.set(
+                Progress(label="Resizing", total=20, unit="images")
+            ).start()
             for _ in range(20):
                 pause(0.1)
                 resize.advance()

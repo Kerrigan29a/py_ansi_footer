@@ -20,15 +20,15 @@ from ansi_footer import (
     StatusStyle,
 )
 from ansi_footer.segment import cell_width
-from examples.bouncing import Bouncing, track
+from examples.bouncing import Bouncing, run_cleanup, track
 
 
 class BouncingTests(TestCase):
     def test_resize_keeps_the_label_and_spinner_aligned_with_a_sibling(self) -> None:
         for style in (ASCIIStyle(), DEFAULT_STYLE, DarkStyle(), LightStyle()):
-            group = Group("Install")
-            group.add(Status("Check"))
-            group.add(Bouncing("Clean up"))
+            group = Group("Install").start()
+            group.add(Status("Check")).start()
+            group.add(Bouncing("Clean up")).start()
             branch, last = style.tree.branch.render(), style.tree.last.render()
             frames = style.status.running
             for step, width in enumerate((25, 26, 27, 28, 29, 28, 27, 26, 25)):
@@ -42,6 +42,7 @@ class BouncingTests(TestCase):
 
     def test_standalone_spinner_continues_across_layouts(self) -> None:
         activity = Bouncing("Clean up")
+        activity.start()
         for width, marker in zip((28, 27, 28, 27, 28), "|/-\\|"):
             (row,) = activity.view(width, ASCIIStyle())
             self.assertTrue(row.startswith(f"{marker} Clean up "))
@@ -50,6 +51,8 @@ class BouncingTests(TestCase):
         style = ASCIIStyle()
         with patch("examples.bouncing.monotonic", return_value=10) as now:
             activity = Bouncing("Clean up")
+            self.assertEqual(activity.view(44, style), ["o Clean up"])
+            activity.start()
             for second, left in enumerate((0, 10, 20, 10, 0)):
                 now.return_value = 10 + second
                 for step in (0, second * 5, second * 30):
@@ -73,6 +76,7 @@ class BouncingTests(TestCase):
     def test_wide_marker_label_and_delimiters_count_toward_the_threshold(self) -> None:
         style = ASCIIStyle(
             status=StatusStyle(
+                pending=Segment(".."),
                 running=(Segment(">>"), Segment("<<")),
                 success=Segment("OK"),
                 failure=Segment("XX"),
@@ -87,7 +91,8 @@ class BouncingTests(TestCase):
             patch("ansi_footer.widgets._elapsed.monotonic", return_value=0),
         ):
             activity = Bouncing("清理")
-            status = Status("清理")
+            activity.start()
+            status = Status("清理").start()
             self.assertEqual(activity.view(27, style), [">> 清理 [####....] 00:00:00"])
             for columns in range(27):
                 self.assertEqual(
@@ -95,18 +100,38 @@ class BouncingTests(TestCase):
                     status.view(columns, style, animation_step=2),
                 )
 
-    def test_recorded_outcomes_replace_the_track_and_freeze_the_clock(self) -> None:
-        for outcome, marker in (
-            ("success", "+"),
-            ("failure", "-"),
-            ("interrupted", "!"),
+    def test_cleanup_excludes_queue_time_and_records_each_outcome(self) -> None:
+        style = ASCIIStyle()
+        for error, marker in (
+            (None, "+"),
+            (OSError("cleanup failed"), "-"),
+            (KeyboardInterrupt(), "!"),
         ):
-            with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as now:
+            with (
+                self.subTest(marker=marker),
+                patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as now,
+                patch("examples.bouncing.monotonic", now),
+            ):
                 activity = Bouncing("Clean up")
-                now.return_value = 5
-                getattr(activity.status, f"finish_as_{outcome}")()
+                now.return_value = 1
+                self.assertEqual(activity.view(28, style), ["o Clean up"])
+
+                def work() -> None:
+                    self.assertEqual(
+                        activity.view(28, style), ["| Clean up ####.... 00:00:00"]
+                    )
+                    now.return_value = 6
+                    if error is not None:
+                        raise error
+
+                if error is None:
+                    run_cleanup(activity, work)
+                else:
+                    with self.assertRaises(type(error)) as raised:
+                        run_cleanup(activity, work)
+                    self.assertIs(raised.exception, error)
                 now.return_value = 12
                 self.assertEqual(
-                    activity.view(32, ASCIIStyle()),
-                    [f"{marker} Clean up              00:00:05"],
+                    activity.view(28, style),
+                    [f"{marker} Clean up          00:00:05"],
                 )

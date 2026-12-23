@@ -9,7 +9,7 @@ code doesn't need to share a lock with the footer. For manual control,
 call `Footer.render()` between writes. A redirected footer stays silent.
 
     >>> from ansi_footer import ASCIIStyle, Progress
-    >>> bar = Progress(total=10, show_elapsed=False, show_eta=False)
+    >>> bar = Progress(total=10, show_elapsed=False, show_eta=False).start()
     >>> bar.advance(5)
     >>> bar.view(16, ASCIIStyle())
     ['#####.....  5/10']

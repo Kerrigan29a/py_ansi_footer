@@ -26,9 +26,11 @@ def _ratio(count: int, divisor: Optional[float]) -> Optional[float]:
 
 
 def _estimates(
-    current: int, total: Optional[int], initial: int, elapsed: float
+    current: int, total: Optional[int], initial: int, elapsed: Optional[float]
 ) -> tuple[Optional[float], Optional[float]]:
     """Use one sample of work and time for both the rate and the ETA."""
+    if elapsed is None:
+        return None, None
     processed = current - initial
     rate = _ratio(processed, elapsed) if processed > 0 else None
     if total is None:
@@ -79,16 +81,17 @@ def _validate_current(current: int, total: Optional[int]) -> int:
 class Progress(StatefulWidget):
     """Track a count and draw a bar once the total is known.
 
-    Supply a positive integer `total`, or start with `total=None` and call
-    `set_total()` when the size is known. Both stages share the count and
-    timer. Counters accept plain non-negative integers, excluding booleans.
-    Reaching the total leaves the task running. Record exactly one outcome
+    A new bar is pending. Call `start()` when the work begins. Supply a
+    positive integer `total`, or use `total=None` and call `set_total()`
+    when the size is known. Both stages share the count and timer.
+    Counters accept plain non-negative integers, excluding booleans.
+    Reaching the total leaves the state unchanged. Record exactly one outcome
     with a `finish_as_*` method. Later updates raise `RuntimeError`.
 
     `label` and `unit` can be plain values or `Segment` instances. Use
     `Segment` to attach SGR formatting without embedding it in the text value.
     Pass the count already completed as `current` when resuming work. Only
-    progress made since construction contributes to the estimated speed.
+    progress made since `start()` contributes to the estimated speed.
 
     Set `scale_bytes=True` to report raw bytes and display binary units.
     The count and total share a unit based on the total, or on the count
@@ -153,7 +156,7 @@ class Progress(StatefulWidget):
         A known total or a finished task raises `RuntimeError`.
         """
         with self._lock:
-            self._require_running()
+            self._require_open()
             if self._total is not None:
                 raise RuntimeError("total is already known")
             total = require_positive_int(total, "total")
@@ -163,15 +166,15 @@ class Progress(StatefulWidget):
     def eta_seconds(self) -> Optional[float]:
         """Estimate remaining seconds even when the displayed ETA is hidden.
 
-        Return `None` when the rate or total is unknown or the task has
-        finished. A running task at the target returns zero.
+        Return `None` for pending and finished tasks or when the rate or
+        total is unknown. A running task at the target returns zero.
         """
         with self._lock:
             if self._state is not StatusState.RUNNING:
                 return None
-            current, total = self._current, self._total
+            current, total, initial = self._current, self._total, self._initial
             elapsed = self._elapsed.elapsed_seconds()
-        _, eta = _estimates(current, total, self._initial, elapsed)
+        _, eta = _estimates(current, total, initial, elapsed)
         return eta
 
     def update(self, current: int, /, *, label: object = None) -> None:
@@ -179,10 +182,11 @@ class Progress(StatefulWidget):
 
         The count must be between zero and the known total, if any. Pass
         text or a `Segment` as `label`, an empty string to clear it, or
-        `None` to leave it alone. The timer and initial offset stay intact.
+        `None` to leave it alone. While pending, the new count becomes the
+        starting offset. Once running, the timer and offset stay intact.
 
             >>> from ansi_footer import Progress
-            >>> check = Progress(label="Run offline · lean", total=2)
+            >>> check = Progress(label="Run offline · lean", total=2).start()
             >>> check.update(1, label="Run offline · lake")
             >>> check.current
             1
@@ -190,23 +194,28 @@ class Progress(StatefulWidget):
         replacement = None
         if label is not None:
             with self._lock:
-                self._require_running()
+                self._require_open()
             # A user-defined __str__ can block or even finish the task.
             replacement = content_segment(label)
         with self._lock:
-            self._require_running()
-            self._current = _validate_current(current, self._total)
+            self._require_open()
+            self._set_current(_validate_current(current, self._total))
             if replacement is not None:
                 self._label = replacement
 
     def advance(self, amount: int = 1) -> None:
         """Add completed units atomically. Exceeding the total raises `ValueError`."""
         with self._lock:
-            self._require_running()
+            self._require_open()
             amount = require_non_negative_int(amount, "amount")
             if self._total is not None and self._current + amount > self._total:
                 raise ValueError("advance would exceed total")
-            self._current += amount
+            self._set_current(self._current + amount)
+
+    def _set_current(self, current: int) -> None:
+        self._current = current
+        if self._state is StatusState.PENDING:
+            self._initial = current
 
     def view(
         self,
@@ -222,13 +231,15 @@ class Progress(StatefulWidget):
         with self._lock:
             current = self._current
             total = self._total
+            initial = self._initial
             label = self._label
             running = self._state is StatusState.RUNNING
             elapsed_seconds = self._elapsed.elapsed_seconds()
             marker = self._marker_segment(style, animation_step)
 
-        elapsed = self._elapsed.text_for(elapsed_seconds)
-        rate, remaining = _estimates(current, total, self._initial, elapsed_seconds)
+        # Measure the timer columns even before the first active frame.
+        elapsed = self._elapsed.text_for(elapsed_seconds or 0)
+        rate, remaining = _estimates(current, total, initial, elapsed_seconds)
         label_text = label.render()
         scale = 1
         if self._scale_bytes:
@@ -252,6 +263,7 @@ class Progress(StatefulWidget):
         return ProgressRow(
             current=current,
             total=total,
+            started=elapsed_seconds is not None,
             count_text=_format_count(current, scale),
             total_text=_format_count(total, scale) if total is not None else "",
             marker=marker_text,

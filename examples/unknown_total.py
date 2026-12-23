@@ -12,7 +12,7 @@ def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
         files = footer.add(
             Progress(label="Indexing", unit="files", total=None, show_percent=True)
-        )
+        ).start()
         footer.render()
         for _ in range(12):
             pause(0.14)

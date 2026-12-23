@@ -5,16 +5,20 @@
 
 from enum import Enum, auto
 from threading import RLock
-from typing import Optional
+from typing import Optional, TypeVar
 
 from ansi_footer.segment import Segment
 from ansi_footer.style import Style
 from ansi_footer.widgets._elapsed import ElapsedTimer
 
+_TaskT = TypeVar("_TaskT", bound="StatefulWidget")
+
 
 class StatusState(Enum):
-    """The current task state. Each task leaves `RUNNING` at most once."""
+    """A task waits, runs and records one outcome."""
 
+    #: The task is waiting. Its timer and animation have not started.
+    PENDING = auto()
     #: The task can still receive updates, even if its counter has reached the total.
     RUNNING = auto()
     #: The application recorded success.
@@ -25,27 +29,45 @@ class StatusState(Enum):
     INTERRUPTED = auto()
 
 
+UNFINISHED = (StatusState.PENDING, StatusState.RUNNING)
+
+
 class StatefulWidget:
     """Keep state, animation and timing under the same lock as widget content."""
 
     def __init__(self, *, show_marker: bool, show_elapsed: bool) -> None:
         self._lock = RLock()
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
-        self._state = StatusState.RUNNING
+        self._state = StatusState.PENDING
         self._show_marker = show_marker
         self._standalone_animation_step = 0
 
     @property
     def state(self) -> StatusState:
-        """Return the running state or the recorded outcome."""
+        """Return the pending or running state, or the recorded outcome."""
         with self._lock:
             return self._state
+
+    def start(self: _TaskT) -> _TaskT:
+        """Start the timer and spinner and return this widget.
+
+        Call once when work begins. Starting a running or finished task
+        raises `RuntimeError`. Time spent waiting never counts as work.
+        """
+        with self._lock:
+            if self._state is not StatusState.PENDING:
+                raise RuntimeError("only pending tasks can start")
+            self._elapsed.start()
+            self._state = StatusState.RUNNING
+        return self
 
     def _marker_segment(
         self, style: Style, animation_step: Optional[int]
     ) -> Optional[Segment]:
         if not self._show_marker:
             return None
+        if self._state is StatusState.PENDING:
+            return style.status.pending
         if self._state is StatusState.SUCCESS:
             return style.status.success
         if self._state is StatusState.FAILURE:
@@ -59,13 +81,13 @@ class StatefulWidget:
         frames = style.status.running
         return frames[animation_step % len(frames)]
 
-    def _require_running(self) -> None:
-        if self._state is not StatusState.RUNNING:
+    def _require_open(self) -> None:
+        if self._state not in UNFINISHED:
             raise RuntimeError("finished widgets cannot be changed")
 
     def _finish(self, state: StatusState) -> None:
         with self._lock:
-            self._require_running()
+            self._require_open()
             self._state = state
             self._elapsed.stop()
 

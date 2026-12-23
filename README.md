@@ -37,7 +37,7 @@ def process(name):
 
 files = ["orders.csv", "items.csv", "returns.csv"]
 with Footer(clear_on_exit=False) as footer:
-    bar = footer.add(Progress(label="Files", total=len(files)))
+    bar = footer.add(Progress(label="Files", total=len(files))).start()
     with auto_refresh(footer):
         for name in files:
             process(name)
@@ -50,9 +50,11 @@ runs, `auto_refresh` updates the display. Only `bar.advance()` moves the
 count forward. After the first file, the ETA uses the average rate
 measured so far.
 
-`add()` returns the widget you passed in. By default, closing the footer
-removes the live area and leaves widget states unchanged. Here,
-`clear_on_exit=False` keeps a final snapshot with the success marker.
+`add()` returns the widget you passed in. Call `start()` when work begins.
+Built-in tasks return themselves from `start()`, so you can chain the calls
+for immediate work or add a task now and start it later. By default,
+closing the footer removes the live area and leaves widget states unchanged.
+Here, `clear_on_exit=False` keeps a final snapshot with the success marker.
 
 If your program already has a loop that wakes regularly, you can call
 `footer.render()` between writes. See [Threading and output](#threading-and-output)
@@ -60,8 +62,9 @@ for examples with a thread pool and a blocking call.
 
 ## Try the widgets
 
-Run the gallery in an interactive terminal from the checkout or unpacked
-source distribution. Each demo leaves its final state on screen.
+Run all examples in an interactive terminal from the checkout or unpacked
+source distribution. Each heading gives the script name so you can run
+that example again.
 
 ```console
 python examples
@@ -72,7 +75,7 @@ To focus on one widget, run its file directly.
 | Widget | Command | What to watch |
 | --- | --- | --- |
 | `Text` | `python examples/text.py` | A shorter message replaces a longer one. |
-| `Status` | `python examples/status.py` | Three tasks end in success, failure and interruption. |
+| `Status` | `python examples/status.py` | Each task goes from a pending bullet to a spinner, then to its outcome. |
 | `Progress` | `python examples/progress.py` | A new transfer and a resumed transfer have equal work left. |
 | `Subtotals` | `python examples/subtotals.py` | Passed, skipped and failed tests share one bar. |
 | `Slot` | `python examples/slot.py` | A spinner, a bar and a summary share one position. |
@@ -80,10 +83,12 @@ To focus on one widget, run its file directly.
 | `GroupAll` | `python examples/group_all.py` | One failed check fails the whole group. |
 | `GroupAny` | `python examples/group_any.py` | One mirror succeeds and the application stops the remaining check. |
 
-Run the following examples separately to try specific behaviors.
+The second half of the gallery combines widgets in larger examples.
 
-- `python examples/bouncing.py` shows a moving block during a blocking
-  call that reports no count. Narrow the window to see a compact status.
+- `python examples/bouncing.py` shows activity when there is nothing to
+  count. Watch the bullet turn into a spinner as cleanup starts. Narrow
+  the window and widen it again. The moving block disappears and returns
+  while `Clean up` stays in the same column.
 - `python examples/unknown_total.py` turns a count into a bar when a
   manifest arrives.
 - `python examples/rate.py` compares the average speed of two transfers.
@@ -93,13 +98,10 @@ Run the following examples separately to try specific behaviors.
   Resize the window during the file check.
 - `python examples/adaptive_tree.py` keeps the active check visible by
   choosing a tree, a summary or just the progress bar on each frame.
-- `python examples/pending.py` simulates a Lean installation. Pending steps
-  use `•` by default. Compare `--marker 1` (○), `--marker 2` (·) and
-  `--marker 3` (•). The ASCII style always uses a lowercase `o`.
 - `python examples/dynamic_pipeline.py` builds a backup tree one stage at a
   time. `auto_refresh` keeps it moving while a blocking scan prints a message.
-- `python examples/thread_pool.py` uses the pool's wait loop to render three
-  downloads. The group shows a single ETA for the whole batch.
+- `python examples/thread_pool.py` queues three downloads for two workers.
+  Each bar starts when a worker picks up the job.
 
 The demos accept `auto`, `default`, `ascii`, `dark` or `light` for `--style`.
 Only `auto`, the default for the demos, queries the terminal background.
@@ -131,19 +133,30 @@ from ansi_footer import Footer, Status, Text
 with Footer(clear_on_exit=False) as footer:
     message = footer.add(Text("Starting", show_elapsed=False))
     connection = footer.add(Status("Connection"))
+    footer.render()  # • Connection
+    connection.start()
     footer.render()
     connection.finish_as_success()
     message.update("Ready")
 ```
 
-A `Status` starts in `StatusState.RUNNING`. Choose exactly one of
-`finish_as_success()`, `finish_as_failure()` or `finish_as_interrupted()`.
-Finishing freezes elapsed time. Later updates and repeated finish calls
-raise `RuntimeError`. A `Text` has no finish operation.
+`Status`, `Progress` and group headings begin in `StatusState.PENDING`.
+The stationary `•` uses the tree branch color (`o` in ASCII). Only
+`start()` switches a task to `StatusState.RUNNING` and starts its spinner
+and clock. You can prepare labels, counts and totals while waiting.
+Rendering and updates leave a pending task in the queue.
+
+Record one outcome with `finish_as_success()`, `finish_as_failure()` or
+`finish_as_interrupted()`. Finishing freezes elapsed time. A task can
+also finish directly from pending, for example when cancelled before it
+starts. It then has no duration. A repeated start or finish, or an update
+after finishing, raises `RuntimeError`. A `Text` has no task state and
+measures time from construction.
 
 Pass `show_elapsed=False` to hide the timer. On a status, progress bar or
 group header, `show_marker=False` hides the marker and its separator.
-Each child controls its own display.
+Progress bars show a marker only when they have a label. Each child
+controls its own display.
 
 ### Progress
 
@@ -153,7 +166,7 @@ and `advance()` adds to it. You can also inspect a row without a terminal.
 ```python
 from ansi_footer import ASCIIStyle, Progress
 
-bar = Progress(total=10, show_elapsed=False, show_eta=False)
+bar = Progress(total=10, show_elapsed=False, show_eta=False).start()
 bar.update(4)
 bar.advance()
 assert bar.view(16, ASCIIStyle()) == ["#####.....  5/10"]
@@ -166,7 +179,7 @@ bar.finish_as_success()
 - `advance(amount=1)` accepts zero or a positive increment within that range.
 - Counts must be plain integers. Invalid types, including booleans, raise
   `TypeError`. Out-of-range values raise `ValueError`.
-- Reaching the total leaves the task running. Finishing records an outcome
+- Reaching the total leaves the task state unchanged. Finishing records an outcome
   and preserves the current count, even after a partial transfer.
 
 When the current item changes, use `bar.update(1, label="Run offline · lake")`.
@@ -176,7 +189,7 @@ keep it, or pass `label=""` to clear it.
 
 If the total is unknown, start with `Progress(total=None)`. The row shows
 the count and unit, with optional speed and elapsed time. Call
-`set_total(n)` once while running to add a bar and enable the ETA. The
+`set_total(n)` once to add a bar and enable the ETA. The
 count and timer carry over. The total must cover all completed work. You
 can also finish without ever supplying a total.
 
@@ -197,15 +210,16 @@ Without a percentage, the label shortens to keep the count visible.
 Numbers, units and times appear in full or are omitted. Widening the
 terminal restores the missing fields.
 
-Elapsed time starts at construction. When resuming a transfer, pass the
-amount already complete as `current`. For example, a bar that starts at 40
+Waiting time and work already complete at `start()` are excluded from
+the estimate. Pass a resumed transfer's offset as `current` or set it
+with `update()` before starting. For example, a bar that starts at 40
 of 100 and reaches 50 in ten seconds estimates 50 seconds remaining.
 `ETA` shows the estimated time remaining, rounded up to whole seconds.
 It follows elapsed time at the right edge and reads `(ETA --:--:--)`
 until both elapsed time and net progress are positive. When space is
 tight, the ETA disappears before elapsed time.
 
-Pass `show_rate=True` to show the average speed since the bar was created.
+Pass `show_rate=True` to show the average speed since `start()`.
 A bar with `unit="MiB"` reports MiB/s. The initial count is excluded.
 The speed stays unknown until the first measured advance. It freezes on
 finish and is the first column omitted in a narrow terminal.
@@ -220,7 +234,7 @@ this mode. An ordinary `unit="B"` still shows the original integer counts.
 ```python
 from ansi_footer import Progress
 
-download = Progress(total=15_944_025, scale_bytes=True, show_percent=True)
+download = Progress(total=15_944_025, scale_bytes=True, show_percent=True).start()
 download.update(15_944_024)  # 15.2/15.2 MiB   99%
 download.advance()           # 15.2/15.2 MiB  100%
 ```
@@ -278,11 +292,11 @@ from ansi_footer import Footer, Progress, Slot, Status
 
 with Footer() as footer:
     stage = footer.add(Slot())
-    scan = stage.set(Status("Scanning"))
+    scan = stage.set(Status("Scanning")).start()
     footer.render()
     scan.finish_as_success()
 
-    copy = stage.set(Progress(label="Copying", total=3))
+    copy = stage.set(Progress(label="Copying", total=3)).start()
     for _ in range(3):
         copy.advance()
         footer.render()
@@ -310,21 +324,23 @@ Choose a group according to how you determine the outcome.
 from ansi_footer import Footer, GroupAll, Status
 
 with Footer(clear_on_exit=False) as footer:
-    checks = footer.add(GroupAll("Checks"))
-    for name in ("Sources", "Dependencies"):
-        check = checks.add(Status(name))
+    checks = footer.add(GroupAll("Checks")).start()
+    tasks = [checks.add(Status(name)) for name in ("Sources", "Dependencies")]
+    for check in tasks:
+        check.start()
         footer.render()
         check.finish_as_success()
     checks.finish()
 ```
 
+Starting a group activates only its heading. Each child has its own clock.
 `GroupAll` and `GroupAny` count children whose `state` is a `StatusState`.
 A child can participate even if it renders no rows. Nested groups contribute
 their own state. A slot contributes only its current occupant. Empty slots
 and stateless children such as `Text` are ignored.
 
-Calling `finish()` with no participants or with any participant still running
-raises `RuntimeError` and leaves the group open. This also applies after one
+Calling `finish()` requires at least one participant and an outcome from each.
+Otherwise it raises `RuntimeError` and leaves the group open. This also applies after one
 child of a `GroupAny` succeeds. The application decides whether to cancel
 other jobs and mark them interrupted. If the success rule fails, failure
 takes precedence over interruption.
@@ -337,10 +353,11 @@ Replacing a slot after a group finishes leaves its outcome unchanged.
 
 Both aggregate groups default to `GroupEtaMode.NONE`. For parallel work,
 pass `eta_mode=GroupEtaMode.PARALLEL` as in `examples/thread_pool.py`.
-`GroupAll` takes the longest known remaining time among running participants.
-`GroupAny` takes the shortest. If none of the running participants has an
-estimate, the group ETA is unknown. Once all participants finish, it is
-zero until the group closes. A closed group returns `None`.
+A running `GroupAll` takes the longest known remaining time among running
+participants. `GroupAny` takes the shortest. If none of the running
+participants has an estimate, the group ETA is unknown. Once all participants
+finish, it is zero until the group closes. Pending and closed groups
+return `None`.
 
 ## Custom widgets
 
@@ -369,7 +386,7 @@ class Indent:
         return ["  " + row for row in rows]
 
 
-item = Indent(Status("Working", show_elapsed=False))
+item = Indent(Status("Working", show_elapsed=False).start())
 assert item.view(20, ASCIIStyle(), animation_step=0) == ["  | Working"]
 ```
 
@@ -409,7 +426,7 @@ def download(name):
 
 files = ["Index", "Images", "Archive"]
 with Footer(clear_on_exit=False) as footer:
-    bar = footer.add(Progress(label="Downloads", total=len(files)))
+    bar = footer.add(Progress(label="Downloads", total=len(files))).start()
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = {pool.submit(download, name) for name in files}
         while pending:
@@ -422,8 +439,9 @@ with Footer(clear_on_exit=False) as footer:
     bar.finish_as_success()
 ```
 
-In `examples/thread_pool.py`, each worker updates its own bar through a
-callback. The main thread handles all terminal output. It records each
+In `examples/thread_pool.py`, each worker calls `bar.start()` and reports
+progress through a callback. Queue time stays out of that bar's ETA.
+The main thread handles all terminal output. It records each
 outcome before propagating a worker exception.
 
 ### One blocking call without a pool
@@ -445,7 +463,7 @@ def discover_files():
 
 
 with Footer(clear_on_exit=False) as footer:
-    scan = footer.add(Status("Discovering files"))
+    scan = footer.add(Status("Discovering files")).start()
     with auto_refresh(footer):
         count = discover_files()
     scan.finish_as_success()
@@ -511,10 +529,10 @@ Pass a style instance to `Footer(style=...)`.
 | `DarkStyle()` | Unicode with xterm-256 colors for dark backgrounds. |
 | `LightStyle()` | Unicode with xterm-256 colors for light backgrounds. |
 
-The Unicode presets use animated braille markers for running work, `✓` for
-success, `✗` for failure and `!` for interruption. The colored presets use
-blue, green, red and yellow respectively. Gray marks tree prefixes, empty
-progress cells and ellipses.
+The Unicode presets use `•` for pending work, animated braille for running
+work, `✓` for success, `✗` for failure and `!` for interruption. The colored
+presets use gray, blue, green, red and yellow respectively. The same gray
+marks tree prefixes, empty progress cells and ellipses.
 
 Each footer starts its animation counter at zero. One render supplies the
 same step to every widget, including nested groups and slots. Animated
@@ -558,7 +576,7 @@ with Footer(clear_on_exit=False) as footer:
             total=100,
             unit=Segment("bytes", prefix="\033[2m"),
         )
-    )
+    ).start()
     bar.advance(100)
     bar.finish_as_success()
 ```
@@ -661,9 +679,9 @@ state.
 ```python
 from ansi_footer import Footer, Group, Progress, Status
 
-tree = Group("Install")
+tree = Group("Install").start()
 tree.add(Status("Download")).finish_as_success()
-active = tree.add(Progress(label="Check files", total=2))
+active = tree.add(Progress(label="Check files", total=2)).start()
 
 
 def layout(columns, available_rows):
@@ -729,7 +747,7 @@ def process_batch(items, process):
         return
 
     footer = Footer()
-    bar = footer.add(Progress(total=len(items)))
+    bar = footer.add(Progress(total=len(items))).start()
     show = footer.supports_live_rendering
     try:
         for item in items:

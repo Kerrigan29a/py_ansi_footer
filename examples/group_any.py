@@ -10,14 +10,15 @@ from _demo import parse_style_argument, pause
 
 def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
-        mirrors = footer.add(GroupAny("Find a mirror"))
-        primary = mirrors.add(Status("Primary"))
-        nearby = mirrors.add(Status("Nearby"))
+        mirrors = footer.add(GroupAny("Find a mirror")).start()
+        primary = mirrors.add(Status("Primary")).start()
+        nearby = mirrors.add(Status("Nearby")).start()
         fallback = mirrors.add(Status("Fallback"))
 
         with auto_refresh(footer):
             pause(0.7)
             primary.finish_as_failure()
+            fallback.start()
             pause(0.7)
             nearby.finish_as_success()
             # The application decides when to cancel outstanding work.

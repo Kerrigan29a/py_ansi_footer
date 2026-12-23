@@ -41,10 +41,10 @@ html_show_sourcelink = False
 
 
 def _public_signature(app, what, name, obj, options, signature, return_annotation):
-    """Show the decorated context manager and the public type of a style copy."""
+    """Show context manager and self types without private type variables."""
     if name == "ansi_footer.auto_refresh":
         return signature, "ContextManager[None]"
-    if name.endswith(".with_format"):
+    if name.endswith((".with_format", ".start")):
         return signature, "Self"
     return None
 

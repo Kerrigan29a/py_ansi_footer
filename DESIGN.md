@@ -132,8 +132,9 @@ columns once the total is set. Nested groups lay out their bars independently.
 The shared label column is capped at half the available width, with room
 for at least the widest marker and its separator. The ETA comes last,
 after elapsed time.
-Finishing removes the estimate from the output while keeping its width
-in the calculation. A narrow display drops the optional rate first, then
+Pending bars reserve the timer columns without displaying elapsed time,
+speed or an ETA. Starting a task keeps its track in place. Finishing hides
+the ETA while preserving its width. A narrow display drops the rate first, then
 the ETA, elapsed time and the unit. When both counts and percentages
 would crowd out the bar, one shared column holds a percentage for rows
 that request it and a ratio for the others. Labels fit the remaining space.
@@ -164,6 +165,13 @@ nonempty category draws the head while work remains.
 The layout code uses `wcwidth` to measure cells and clip at grapheme boundaries.
 [Styles](src/ansi_footer/style.py) require equal widths within each set of
 markers or tree prefixes so animation and nesting keep text aligned.
+
+The [activity bar example](examples/bouncing.py) reserves the marker and
+its separator before measuring the track. Below eight free cells it falls
+back to a regular `Status`. Both layouts use the same animation step, so
+resizing keeps the label in place and the spinner in sync with its siblings.
+The moving block uses elapsed time since `start()` to keep its round trip
+at four seconds regardless of the refresh interval.
 
 Height is a decision for the whole frame. `Footer` reserves two rows for
 ordinary output. An optional [layout callback](examples/adaptive_tree.py)
@@ -211,20 +219,28 @@ A's estimate. The current frame still draws A. The next frame can show B.
 A's count may advance between the estimate and its row because each child
 supplies its own snapshot when read.
 
-## Finishing work
+## Task states and timing
 
-The timer and progress measurement start together. Learning the total
-later preserves the observations already made. For a resumed transfer,
-the initial count contributes to the fraction complete. The ETA uses the
-net increase since construction to measure speed and the current count to
-compute the remaining work. Both the row and its parent use the same
-calculation. A correction at or below the initial count leaves the estimate
-unknown until progress exceeds that count again.
+`Status`, `Progress` and group headings begin in `PENDING`. A view can
+draw a pending task many times without reading the clock or consuming a
+spinner frame. Only `start()` transitions the task to `RUNNING`. The timer
+starts under the same lock as the state change, so the first active frame
+can include time spent in a blocking call. Each child starts independently.
+In the [thread pool example](examples/thread_pool.py) a worker calls
+`start()` when it picks up a job. Queued jobs keep the static marker.
+
+The counter at `start()` includes the initial offset and any changes made
+while pending. Learning the total later preserves the observations already
+made. The ETA uses the net increase since activation to measure speed
+and the current count to compute the remaining work. Both the row and
+its parent use the same calculation. A correction at or below the starting
+count leaves the estimate unknown until progress exceeds that count again.
 
 A download can reach its byte count and then fail verification. Reaching
-the total therefore leaves a progress bar running. Recording the
+the total therefore leaves the state unchanged. Recording the
 [outcome](src/ansi_footer/widgets/_state.py) freezes elapsed time, preserves
-the count and ends the remaining-time estimate.
+the count and ends the remaining-time estimate. A task cancelled or
+resolved before it starts can record an outcome without a duration.
 
 | Group | Who determines the result | Parallel ETA when enabled |
 | --- | --- | --- |
@@ -234,8 +250,8 @@ the count and ends the remaining-time estimate.
 
 Aggregate groups resolve membership again at `finish()`. A child participates
 if its `state` is a `StatusState`, even when it draws no rows. Both groups
-require at least one participant and reject closure while any are running.
-Even after one success in `GroupAny`, the application decides whether to
+require at least one participant and reject closure while any are pending
+or running. Even after one success in `GroupAny`, the application decides whether to
 cancel the other jobs. If the success rule fails, failure takes precedence
 over interruption.
 
@@ -282,6 +298,8 @@ start, so rendering itself never consumes keystrokes.
 
 - [Layout properties](tests/test_properties.py) cover cell budgets, rounding, result counts and changed rows across many inputs.
 - [Widget tests](tests/test_widgets.py) exercise layout, outcomes and concurrent updates.
+- [Pending tasks](tests/test_pending.py) check marker colors, activation and queue time.
+- [Activity bar tests](tests/test_bouncing.py) check label alignment across resizes, block motion and final outcomes.
 - [Subtotal tests](tests/test_subtotals.py) cover classification, reclassification and color boundaries.
 - [Footer tests](tests/test_footer.py) simulate resizes and failures during drawing and cleanup.
 - [Refresh tests](tests/test_refresh.py) check thread ownership, completion and failures during a blocking call.

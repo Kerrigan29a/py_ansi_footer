@@ -12,12 +12,14 @@ from _demo import parse_style_argument, pause
 
 def demo(style: Style) -> None:
     finished = ("Download", "Check hash", "Extract")
-    full = Group("Install", show_marker=False)
+    full = Group("Install", show_marker=False).start()
     for step in finished:
         full.add(Status(step, show_elapsed=False)).finish_as_success()
-    active = full.add(Progress(label="Check files", total=120, show_percent=True))
+    active = full.add(
+        Progress(label="Check files", total=120, show_percent=True)
+    ).start()
 
-    compact = Group("Install", show_marker=False)
+    compact = Group("Install", show_marker=False).start()
     compact.add(Text(f"{len(finished)} steps complete", show_elapsed=False))
     compact.add(active)
 
@@ -36,6 +38,7 @@ def demo(style: Style) -> None:
             active.advance()
             footer.render()
         active.finish_as_success()
+        compact.finish_as_success()
         full.finish_as_success()
 
 

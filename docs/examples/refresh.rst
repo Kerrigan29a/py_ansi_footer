@@ -21,9 +21,10 @@ has arrived, so the same function can run with or without a terminal.
    :lineno-match:
    :pyobject: download
 
-**Give each worker its own bar.** The calling thread builds the tree and
-passes the bound :meth:`Progress.advance` method to the pool. The dictionary
-connects each future to the row that will eventually record its outcome.
+**Start each bar in its worker.** The calling thread queues three downloads
+for two workers. Watch the third row stay pending until a worker calls
+:meth:`Progress.start` and passes :meth:`Progress.advance` to `download`.
+The dictionary connects each future to its row.
 
 .. literalinclude:: ../../examples/thread_pool.py
    :language: python

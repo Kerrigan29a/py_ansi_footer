@@ -31,9 +31,10 @@ false. You should see just `Found 42 files` after the footer closes.
 Recording an outcome
 --------------------
 
-The three :class:`Status` rows start together. Attach the reason for a
-failure or interruption **before** recording the outcome. Finishing freezes
-the timer and closes the row to further updates.
+Add all three :class:`Status` rows before the first frame. Each row waits
+with a bullet until :meth:`Status.start` starts its spinner and timer.
+Attach the reason for a failure or interruption **before** recording the
+outcome. Finishing freezes the timer and closes the row to further updates.
 
 .. literalinclude:: ../../examples/status.py
    :language: python
@@ -41,7 +42,7 @@ the timer and closes the row to further updates.
    :lineno-match:
    :pyobject: demo
 
-Notice how the first spinner stops while the other two keep moving.
+Watch the spinner move to the next task as each one finishes.
 :func:`auto_refresh` owns the drawing during the pauses.
 
 .. _examples/bouncing.py:
@@ -50,9 +51,11 @@ Showing activity without a count
 ---------------------------------
 
 A blocking cleanup can take seconds without reporting any progress.
-Run `python examples/bouncing.py` and resize the terminal. The moving
-block makes one round trip every four seconds. Its position comes from
-elapsed time, so changing the refresh interval changes only the smoothness.
+Run `python examples/bouncing.py`. For one second the row reads
+`• Clean up` (`o Clean up` in ASCII). When work starts, a spinner replaces
+the bullet and the clock starts at `00:00:00`. The moving block makes one
+round trip every four seconds. Its position comes from elapsed time, so
+changing the refresh interval changes only the smoothness.
 
 .. literalinclude:: ../../examples/bouncing.py
    :language: python
@@ -73,6 +76,15 @@ stay in the same column.
 
 Pass your existing function as `work`. It runs on the calling thread.
 Record the outcome and propagate exceptions to the caller.
+
+.. literalinclude:: ../../examples/bouncing.py
+   :language: python
+   :lineno-match:
+   :pyobject: run_cleanup
+
+The first pause simulates time in a queue. Only the second pause counts
+toward the final `00:00:05`. The success marker replaces the spinner and
+the track disappears.
 
 .. literalinclude:: ../../examples/bouncing.py
    :language: python

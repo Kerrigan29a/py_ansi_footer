@@ -18,7 +18,9 @@ from importlib.resources import files
 from io import StringIO
 from typing import get_type_hints
 
-from ansi_footer import ASCIIStyle, Footer, Progress, Style, Subtotals, __version__, auto_refresh
+from ansi_footer import (
+    ASCIIStyle, Footer, Progress, StatusState, Style, Subtotals, __version__, auto_refresh,
+)
 
 distribution = metadata("ansi-footer")
 assert distribution["Version"] == __version__
@@ -27,6 +29,9 @@ assert get_type_hints(Footer.__init__)["style"] is Style
 assert files("ansi_footer").joinpath("py.typed").is_file()
 with Footer(stream=StringIO()) as footer:
     progress = footer.add(Progress(total=None, show_elapsed=False, show_eta=False))
+    assert progress.state is StatusState.PENDING
+    progress.start()
+    assert progress.state is StatusState.RUNNING
     with auto_refresh(footer):
         progress.advance()
         progress.set_total(2)

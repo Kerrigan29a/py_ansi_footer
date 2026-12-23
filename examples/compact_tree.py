@@ -14,9 +14,11 @@ def demo(style: Style) -> None:
     count = max(12, min(100, get_terminal_size().lines + 4))
     print("Resize the window to show more or fewer files.")
     with Footer(style=style) as footer:
-        root = footer.add(Group("Check archive"))
-        checked = root.add(Progress(label="Verified", total=count, unit="files"))
-        files = root.add(Group("Contents", show_elapsed=False))
+        root = footer.add(Group("Check archive")).start()
+        checked = root.add(
+            Progress(label="Verified", total=count, unit="files")
+        ).start()
+        files = root.add(Group("Contents", show_elapsed=False)).start()
         rows = [
             files.add(Text(f"file-{i:03}.txt", show_elapsed=False))
             for i in range(count)

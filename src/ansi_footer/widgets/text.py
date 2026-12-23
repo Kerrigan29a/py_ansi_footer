@@ -27,6 +27,7 @@ class Text:
     ) -> None:
         self._content = content_segment(text)
         self._elapsed = ElapsedTimer(show_elapsed=show_elapsed)
+        self._elapsed.start()
         self._lock = RLock()
 
     def update(self, text: object, /) -> None:

@@ -13,9 +13,10 @@ from ansi_footer.widgets._state import StatefulWidget, StatusState
 class Status(StatefulWidget):
     """Track a task with a message, a state marker and elapsed time.
 
-    Pass plain text or a formatted `Segment`. While the task runs, the
-    marker advances with each frame. Recording an outcome replaces it
-    in place and freezes the timer. Use `show_marker` and `show_elapsed`
+    Pass plain text or a formatted `Segment`. A new task displays a
+    stationary pending marker. Call `start()` to animate the marker and
+    measure elapsed time. Recording an outcome replaces the marker in
+    place and freezes the timer. Use `show_marker` and `show_elapsed`
     to control the two indicators independently.
     """
 
@@ -32,10 +33,10 @@ class Status(StatefulWidget):
     def update(self, text: object, /) -> None:
         """Replace the message. A finished task raises `RuntimeError`."""
         with self._lock:
-            self._require_running()
+            self._require_open()
             # A user-defined __str__ can finish this widget reentrantly.
             content = content_segment(text)
-            self._require_running()
+            self._require_open()
             self._content = content
 
     def view(

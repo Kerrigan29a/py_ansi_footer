@@ -10,10 +10,10 @@ from _demo import parse_style_argument, pause
 
 def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
-        fresh = footer.add(Progress(label="New", total=60, unit="MiB"))
+        fresh = footer.add(Progress(label="New", total=60, unit="MiB")).start()
         resumed = footer.add(
             Progress(label="Resumed", total=100, current=40, unit="MiB")
-        )
+        ).start()
         footer.render()
         for _ in range(60):
             pause(0.07)

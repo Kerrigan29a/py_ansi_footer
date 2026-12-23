@@ -15,11 +15,14 @@ def demo(style: Style) -> None:
         backup = footer.add(Status("Check backup"))
 
         with auto_refresh(footer):
+            index.start()
             pause(0.7)
             index.finish_as_success()
+            mirror.start()
             pause(0.6)
             mirror.update("Mirror unreachable")
             mirror.finish_as_failure()
+            backup.start()
             pause(0.6)
             backup.update("Backup check cancelled")
             backup.finish_as_interrupted()

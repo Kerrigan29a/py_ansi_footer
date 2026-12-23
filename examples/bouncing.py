@@ -44,19 +44,25 @@ class Bouncing:
 
     def __init__(self, label: str) -> None:
         self.label = label
-        self.status = Status(label)
+        self._status = Status(label)
         self._steps = count()
+        self.started: Optional[float] = None
+
+    def start(self) -> Status:
+        """Start the animation and return the task that records its outcome."""
+        task = self._status.start()
         self.started = monotonic()
+        return task
 
     @property
     def state(self) -> StatusState:
-        return self.status.state
+        return self._status.state
 
     def view(
         self, columns: int, style: Style, *, animation_step: Optional[int] = None
     ) -> list[str]:
-        if self.state is not StatusState.RUNNING:
-            return self.status.view(columns, style, animation_step=animation_step)
+        if self.started is None or self.state is not StatusState.RUNNING:
+            return self._status.view(columns, style, animation_step=animation_step)
         if animation_step is None:
             animation_step = next(self._steps)
         frames = style.status.running
@@ -67,27 +73,35 @@ class Bouncing:
         suffix = bar.close.render() + " " + format_elapsed(elapsed)
         width = columns - cell_width(prefix) - cell_width(suffix)
         if width < 8:
-            return self.status.view(columns, style, animation_step=animation_step)
+            return self._status.view(columns, style, animation_step=animation_step)
         return [prefix + track(width, elapsed, bar) + suffix]
 
 
-def demo(style: Style, work: Callable[[], None]) -> None:
+def run_cleanup(activity: Bouncing, work: Callable[[], None]) -> None:
+    task = activity.start()
+    try:
+        work()
+    except KeyboardInterrupt:
+        task.finish_as_interrupted()
+        raise
+    except Exception:
+        task.finish_as_failure()
+        raise
+    else:
+        task.finish_as_success()
+
+
+def demo(style: Style) -> None:
+    from _demo import pause
+
     with Footer(style=style, clear_on_exit=False) as footer:
-        task = footer.add(Bouncing("Clean up")).status
+        activity = footer.add(Bouncing("Clean up"))
         with auto_refresh(footer):
-            try:
-                work()
-            except KeyboardInterrupt:
-                task.finish_as_interrupted()
-                raise
-            except Exception:
-                task.finish_as_failure()
-                raise
-            else:
-                task.finish_as_success()
+            pause(1)
+            run_cleanup(activity, lambda: pause(5))
 
 
 if __name__ == "__main__":
-    from _demo import parse_style_argument, pause
+    from _demo import parse_style_argument
 
-    demo(parse_style_argument(__doc__), lambda: pause(5))
+    demo(parse_style_argument(__doc__))

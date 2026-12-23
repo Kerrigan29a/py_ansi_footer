@@ -10,14 +10,15 @@ from _demo import parse_style_argument, pause
 
 def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
-        checks = footer.add(GroupAll("Release checks"))
-        types = checks.add(Status("Types"))
-        tests = checks.add(Status("Unit tests"))
+        checks = footer.add(GroupAll("Release checks")).start()
+        types = checks.add(Status("Types")).start()
+        tests = checks.add(Status("Unit tests")).start()
         docs = checks.add(Status("Documentation links"))
 
         with auto_refresh(footer):
             pause(0.6)
             types.finish_as_success()
+            docs.start()
             pause(0.6)
             docs.finish_as_failure()
             pause(0.8)

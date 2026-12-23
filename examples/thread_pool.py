@@ -20,9 +20,15 @@ def download(size_mib: int, on_progress: Callable[[], None]) -> None:
 def demo(style: Style) -> None:
     files = {"Index": 20, "Images": 45, "Archive": 70}
 
+    def run_download(size: int, bar: Progress) -> None:
+        bar.start()
+        download(size, bar.advance)
+
     with Footer(style=style, clear_on_exit=False) as footer:
-        group = footer.add(GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL))
-        with ThreadPoolExecutor(max_workers=len(files)) as pool:
+        group = footer.add(
+            GroupAll("Downloads", eta_mode=GroupEtaMode.PARALLEL)
+        ).start()
+        with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = {}
             for name, size in files.items():
                 # The group shows the longest ETA, even with row timers hidden.
@@ -35,7 +41,7 @@ def demo(style: Style) -> None:
                         show_eta=False,
                     )
                 )
-                future = pool.submit(download, size, bar.advance)
+                future = pool.submit(run_download, size, bar)
                 jobs[future] = (name, bar)
 
             # The timeout keeps the display moving between completions.

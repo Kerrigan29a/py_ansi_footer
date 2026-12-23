@@ -41,7 +41,7 @@ class ByteProgressTests(TestCase):
                         show_rate=True,
                         show_percent=True,
                         show_elapsed=False,
-                    )
+                    ).start()
                     now.return_value = 2
                     bar.advance(2 * speed * MIB)
                     line = bar.view(85, ASCIIStyle(), animation_step=0)[0]
@@ -55,7 +55,7 @@ class ByteProgressTests(TestCase):
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as now:
             bar = Progress(
                 total=None, current=512 * MIB, scale_bytes=True, show_rate=True
-            )
+            ).start()
             now.return_value = 2
             bar.advance(20 * MIB)
             before = bar.view(70, ASCIIStyle())[0]
@@ -74,9 +74,11 @@ class ByteProgressTests(TestCase):
 
     def test_byte_rates_share_columns_and_drop_together_before_timers(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as now:
-            group = Group("Transfers", show_elapsed=False)
+            group = Group("Transfers", show_elapsed=False).start()
             for amount in (2 * MIB, 2 * 1024, 2):
-                bar = group.add(Progress(total=GIB, scale_bytes=True, show_rate=True))
+                bar = group.add(
+                    Progress(total=GIB, scale_bytes=True, show_rate=True)
+                ).start()
                 bar.advance(amount)
             now.return_value = 2
             for style in (ASCIIStyle(), DEFAULT_STYLE, DarkStyle(), LightStyle()):
@@ -106,7 +108,7 @@ class ByteProgressTests(TestCase):
                 show_percent=True,
                 show_rate=True,
                 show_elapsed=False,
-            )
+            ).start()
             now.return_value = 2
             bar.advance(20 * MIB)
             self.assertEqual(bar.current, 520 * MIB)
@@ -131,7 +133,7 @@ class ByteProgressTests(TestCase):
             show_percent=True,
             show_eta=False,
             show_elapsed=False,
-        )
+        ).start()
         for count, display, percent in (
             (7_972_012, "7.6/15.2 MiB", 49),
             (7_972_013, "7.6/15.2 MiB", 50),
@@ -149,7 +151,7 @@ class ByteProgressTests(TestCase):
         with patch("ansi_footer.widgets._elapsed.monotonic", return_value=0) as now:
             bar = Progress(
                 total=None, scale_bytes=True, show_rate=True, show_elapsed=False
-            )
+            ).start()
             self.assertEqual(bar.view(3, ASCIIStyle()), ["0 B"])
             bar.update(1023)
             self.assertEqual(bar.view(6, ASCIIStyle()), ["1023 B"])

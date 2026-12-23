@@ -16,6 +16,7 @@ class ProgressRow:
 
     current: int
     total: Optional[int]
+    started: bool
     count_text: str
     total_text: str
     marker: str
@@ -79,6 +80,8 @@ def _count_line(row: ProgressRow, columns: int, style: Style) -> str:
         if room < 1:
             return count
         return fit_text(label, room, ellipsis=style.ellipsis) + " " + count
+    if not row.started:
+        return text
     suffix = row.elapsed
     if len(suffix) > available:
         return text
@@ -177,6 +180,8 @@ class _BarLayout:
             unit = row.unit if cell_width(row.unit) <= self.unit else ""
             line += _pad(unit, self.unit)
         line += row.percent.rjust(self.percent)
+        if not row.started:
+            return line.rstrip(" ")
         if self.rate:
             line += _pad(row.rate, self.rate)
         if self.elapsed:

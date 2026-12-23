@@ -18,8 +18,8 @@ def discover_files() -> int:
 
 def demo(style: Style) -> None:
     with Footer(style=style, clear_on_exit=False) as footer:
-        backup = footer.add(GroupAll("Local backup"))
-        scan = backup.add(Status("Scanning source", show_elapsed=False))
+        backup = footer.add(GroupAll("Local backup")).start()
+        scan = backup.add(Status("Scanning source", show_elapsed=False)).start()
 
         with auto_refresh(footer):
             count = discover_files()
@@ -28,13 +28,13 @@ def demo(style: Style) -> None:
 
             copy = backup.add(
                 Progress(label="Copy", total=count, unit="files", show_eta=False)
-            )
+            ).start()
             for _ in range(count):
                 pause(0.2)
                 copy.advance()
             copy.finish_as_success()
 
-            verify = backup.add(Status("Verifying backup", show_elapsed=False))
+            verify = backup.add(Status("Verifying backup", show_elapsed=False)).start()
             pause(1)
             verify.update("Checksums match")
             verify.finish_as_success()

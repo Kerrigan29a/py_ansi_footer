@@ -51,7 +51,7 @@ class RefreshTests(TestCase):
         caller = current_thread()
         context = ContextVar("context")
         context.set("original")
-        bar = self.footer.add(Progress(label="Files", total=2))
+        bar = self.footer.add(Progress(label="Files", total=2)).start()
         frames: list[tuple[Thread, int]] = []
         redrawn = Event()
         draw = self.footer.render

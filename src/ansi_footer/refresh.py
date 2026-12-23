@@ -47,7 +47,7 @@ def auto_refresh(
         >>> from ansi_footer import Footer, Status, auto_refresh
         >>> output = StringIO()
         >>> with Footer(stream=output) as footer:
-        ...     task = footer.add(Status("Preparing"))
+        ...     task = footer.add(Status("Preparing")).start()
         ...     with auto_refresh(footer):
         ...         task.update("Ready")
         ...     task.finish_as_success()
