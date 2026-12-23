@@ -17,6 +17,7 @@ class SourceVerificationTests(TestCase):
         for name in (
             "text",
             "status",
+            "bouncing",
             "progress",
             "subtotals",
             "slot",

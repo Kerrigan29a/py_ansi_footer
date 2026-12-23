@@ -82,6 +82,8 @@ To focus on one widget, run its file directly.
 
 Run the following examples separately to try specific behaviors.
 
+- `python examples/bouncing.py` shows a moving block during a blocking
+  call that reports no count. Narrow the window to see a compact status.
 - `python examples/unknown_total.py` turns a count into a bar when a
   manifest arrives.
 - `python examples/rate.py` compares the average speed of two transfers.

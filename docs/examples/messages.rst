@@ -44,6 +44,43 @@ the timer and closes the row to further updates.
 Notice how the first spinner stops while the other two keep moving.
 :func:`auto_refresh` owns the drawing during the pauses.
 
+.. _examples/bouncing.py:
+
+Showing activity without a count
+---------------------------------
+
+A blocking cleanup can take seconds without reporting any progress.
+Run `python examples/bouncing.py` and resize the terminal. The moving
+block makes one round trip every four seconds. Its position comes from
+elapsed time, so changing the refresh interval changes only the smoothness.
+
+.. literalinclude:: ../../examples/bouncing.py
+   :language: python
+   :caption: `python examples/bouncing.py` · :download:`Full script <../../examples/bouncing.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: track
+
+The custom widget measures the label, delimiters and clock in terminal
+cells. Below eight remaining cells it delegates to :class:`Status`.
+On wider screens the block is the only activity indicator. The same
+status supplies the outcome and frozen clock when the call finishes.
+
+.. literalinclude:: ../../examples/bouncing.py
+   :language: python
+   :lineno-match:
+   :pyobject: Bouncing
+
+Pass your existing function as `work`. It runs on the calling thread.
+Record the outcome and propagate exceptions to the caller.
+
+.. literalinclude:: ../../examples/bouncing.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+
+When the operation reports a real count, use :class:`Progress` with
+`total=None` to show that count until the total becomes known.
+
 .. _examples/slot.py:
 
 Replacing a widget in place
