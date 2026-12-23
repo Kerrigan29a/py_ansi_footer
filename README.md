@@ -177,8 +177,8 @@ and timers share columns too. Each nested group lays out its own bars.
 
 ```text
 ├ ✓ Index   ━━━━━━━━━━━━━━━━ 20/20 00:00:01
-├ ⠙ Images  ━━━━━━━╸──────── 20/45 00:00:01 (℮ 00:00:02)
-╰ ⠙ Archive ━━━━╸─────────── 20/70 00:00:01 (℮ 00:00:03)
+├ ⠙ Images  ━━━━━━━╸──────── 20/45 00:00:01 (ETA 00:00:02)
+╰ ⠙ Archive ━━━━╸─────────── 20/70 00:00:01 (ETA 00:00:03)
 ```
 
 Set `show_percent=True` to include a percentage. It reaches 100% only at
@@ -188,10 +188,10 @@ The ratio, percentage and time values appear in full or are omitted.
 Elapsed time starts at construction. When resuming a transfer, pass the
 amount already complete as `current`. For example, a bar that starts at 40
 of 100 and reaches 50 in ten seconds estimates 50 seconds remaining.
-The ETA stays unknown (`--:--:--`) until both elapsed time and net progress
-are positive. A known ETA rounds up to whole seconds. It follows elapsed
-time at the right edge. When space is tight, the ETA disappears before
-elapsed time.
+`ETA` shows the estimated time remaining, rounded up to whole seconds.
+It follows elapsed time at the right edge and reads `(ETA --:--:--)`
+until both elapsed time and net progress are positive. When space is
+tight, the ETA disappears before elapsed time.
 
 Pass `show_rate=True` to show the average speed since the bar was created.
 A bar with `unit="MiB"` reports MiB/s. The initial count is excluded.

@@ -8,7 +8,6 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from queue import Empty, Queue
 from threading import Event, RLock, current_thread, local
 from typing import Any
-from unicodedata import east_asian_width
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -979,7 +978,7 @@ class StyleTests(TestCase):
             progress = Progress(total=10)
             progress.update(4)
 
-            expected = "━╸\033[38;5;239m───\033[0m  4/10 00:00:05 (℮ 00:00:08)"
+            expected = "━╸\033[38;5;239m───\033[0m  4/10 00:00:05 (ETA 00:00:08)"
             self.assertEqual(
                 progress.view(visible_columns(expected), DarkStyle()),
                 [expected],
@@ -1491,8 +1490,8 @@ class GroupTests(TestCase):
             second = group.add(Progress(label="Archive", total=70))
             second.advance(35)
             clock.return_value = 5
-            short = "├ ⠋ Index   [######] 20/20 00:00:05 (℮ 00:00:00)"
-            long = "╰ ⠋ Archive [##>---] 35/70 00:00:05 (℮ 00:00:05)"
+            short = "├ ⠋ Index   [######] 20/20 00:00:05 (ETA 00:00:00)"
+            long = "╰ ⠋ Archive [##>---] 35/70 00:00:05 (ETA 00:00:05)"
             columns = cell_width(short)
             self.assertEqual(
                 group.view(columns, ASCII_STYLE, animation_step=0)[1:], [short, long]
@@ -1588,8 +1587,8 @@ class GroupTests(TestCase):
             self.assertEqual(
                 group.view(64, ASCII_STYLE)[1:],
                 [
-                    "├ ⠋ Test [##>-------]  300/1000 files  30% 00:00:04 (℮ 00:00:10)",
-                    "╰        [######>---]   50/75",
+                    "├ ⠋ Test [##>-----]  300/1000 files  30% 00:00:04 (ETA 00:00:10)",
+                    "╰        [#####>--]   50/75",
                 ],
             )
 
@@ -1692,7 +1691,8 @@ class GroupTests(TestCase):
         )
         group.add(EtaSpyWidget(["Task"], 10))
 
-        self.assertEqual(group.view(12, DEFAULT_STYLE)[0], "(℮ 00:00:10)")
+        eta = "(ETA 00:00:10)"
+        self.assertEqual(group.view(cell_width(eta), DEFAULT_STYLE)[0], eta)
 
     def test_hidden_nested_groups_forward_animation_through_slot(self) -> None:
         outer = Group("Outer", show_marker=False, show_elapsed=False)
@@ -2041,10 +2041,10 @@ class GroupTests(TestCase):
         old.set_on_eta(lambda: slot.set(EtaSpyWidget(["New"], 7)))
 
         first = group.view(30, DEFAULT_STYLE)
-        self.assertTrue(first[0].endswith("(℮ 00:00:04)"))
+        self.assertTrue(first[0].endswith("(ETA 00:00:04)"))
         self.assertEqual(first[1:], ["╰ Old"])
         second = group.view(30, DEFAULT_STYLE)
-        self.assertTrue(second[0].endswith("(℮ 00:00:07)"))
+        self.assertTrue(second[0].endswith("(ETA 00:00:07)"))
         self.assertEqual(second[1:], ["╰ New"])
 
     def test_zero_line_stateful_child_participates_in_group_eta(self) -> None:
@@ -2108,7 +2108,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 10)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:10)"))
+        self.assertTrue(line.endswith("(ETA 00:00:10)"))
         self.assertEqual(len(line), 30)
 
     def test_group_all_parallel_eta_uses_structural_eta_seconds(self) -> None:
@@ -2122,7 +2122,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 6)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:06)"))
+        self.assertTrue(line.endswith("(ETA 00:00:06)"))
         self.assertEqual(len(line), 30)
 
     def test_group_eta_suffix_is_atomic_when_space_is_tight(self) -> None:
@@ -2133,8 +2133,10 @@ class GroupTests(TestCase):
         )
         group.add(EtaSpyWidget(["Known"], 10))
 
-        self.assertEqual(group.view(12, DEFAULT_STYLE)[0], "…")
-        self.assertEqual(group.view(13, DEFAULT_STYLE)[0], " (℮ 00:00:10)")
+        suffix = " (ETA 00:00:10)"
+        width = cell_width(suffix)
+        self.assertEqual(group.view(width - 1, DEFAULT_STYLE)[0], "…")
+        self.assertEqual(group.view(width, DEFAULT_STYLE)[0], suffix)
 
     def test_group_all_none_eta_mode_omits_aggregate_eta(self) -> None:
         group = GroupAll("Tasks", eta_mode=GroupEtaMode.NONE, show_elapsed=False)
@@ -2156,7 +2158,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 10)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:10)"))
+        self.assertTrue(line.endswith("(ETA 00:00:10)"))
         self.assertEqual(len(line), 30)
 
     def test_group_all_parallel_eta_ignores_finished_children(self) -> None:
@@ -2171,7 +2173,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 4)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:04)"))
+        self.assertTrue(line.endswith("(ETA 00:00:04)"))
         self.assertEqual(len(line), 30)
 
     def test_group_all_parallel_eta_is_unknown_without_known_child_eta(self) -> None:
@@ -2185,7 +2187,7 @@ class GroupTests(TestCase):
         self.assertIsNone(group.eta_seconds())
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ --:--:--)"))
+        self.assertTrue(line.endswith("(ETA --:--:--)"))
         self.assertEqual(len(line), 30)
 
     def test_group_reads_each_child_state_once_when_eta_is_unknown(self) -> None:
@@ -2215,7 +2217,7 @@ class GroupTests(TestCase):
             line = group.view(45, DEFAULT_STYLE)[0]
 
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("00:00:05 (℮ 00:00:10)"))
+        self.assertTrue(line.endswith("00:00:05 (ETA 00:00:10)"))
         self.assertEqual(len(line), 45)
 
     def test_group_finish_keeps_elapsed_time_and_removes_eta(self) -> None:
@@ -2223,13 +2225,13 @@ class GroupTests(TestCase):
             group = GroupAll("Tasks", eta_mode=GroupEtaMode.PARALLEL)
             child = group.add(EtaSpyWidget(["Known"], 10))
             running = group.view(45, DEFAULT_STYLE)[0]
-            self.assertTrue(running.endswith("00:00:05 (℮ 00:00:10)"))
+            self.assertTrue(running.endswith("00:00:05 (ETA 00:00:10)"))
             child.set_state(StatusState.SUCCESS)
             group.finish()
             line = group.view(45, DEFAULT_STYLE)[0]
 
         self.assertEqual(
-            line, running.replace("⠋", SUCCESS_MARKER).removesuffix(" (℮ 00:00:10)")
+            line, running.replace("⠋", SUCCESS_MARKER).removesuffix(" (ETA 00:00:10)")
         )
         self.assertIsNone(group.eta_seconds())
         self.assertEqual(child.eta_calls, 1)
@@ -2250,7 +2252,7 @@ class GroupTests(TestCase):
                         group.finish()
                         self.assertIs(group.state, state)
                         self.assertIsNone(group.eta_seconds())
-                        self.assertNotIn("℮", group.view(30, DEFAULT_STYLE)[0])
+                        self.assertNotIn("ETA", group.view(30, DEFAULT_STYLE)[0])
                         self.assertEqual(child.eta_calls, 0)
 
     def test_group_with_invalid_live_eta_can_still_finish(self) -> None:
@@ -2297,7 +2299,7 @@ class GroupTests(TestCase):
             self.assertEqual(group.eta_seconds(), 0)
             group.finish()
             self.assertIsNone(group.eta_seconds())
-            self.assertNotIn("℮", "".join(group.view(60, DEFAULT_STYLE)))
+            self.assertNotIn("ETA", "".join(group.view(60, DEFAULT_STYLE)))
 
     def test_group_eta_is_zero_when_no_stateful_children_are_running(self) -> None:
         group = GroupAll(
@@ -2310,7 +2312,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 0)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:00)"))
+        self.assertTrue(line.endswith("(ETA 00:00:00)"))
         self.assertEqual(len(line), 30)
 
     def test_group_all_finish_uses_all_success_policy(self) -> None:
@@ -2334,7 +2336,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 4)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:00:04)"))
+        self.assertTrue(line.endswith("(ETA 00:00:04)"))
         self.assertEqual(len(line), 30)
 
     def test_group_any_eta_ignores_finished_children(self) -> None:
@@ -2345,7 +2347,7 @@ class GroupTests(TestCase):
         self.assertEqual(group.eta_seconds(), 100)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ 00:01:40)"))
+        self.assertTrue(line.endswith("(ETA 00:01:40)"))
         self.assertEqual(len(line), 30)
 
     def test_group_any_eta_is_unknown_without_known_eta_children(self) -> None:
@@ -2356,7 +2358,7 @@ class GroupTests(TestCase):
         self.assertIsNone(group.eta_seconds())
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
-        self.assertTrue(line.endswith("(℮ --:--:--)"))
+        self.assertTrue(line.endswith("(ETA --:--:--)"))
         self.assertEqual(len(line), 30)
 
     def test_group_eta_ignores_non_callable_eta_seconds_attribute(self) -> None:
@@ -2536,7 +2538,7 @@ class ProgressTests(TestCase):
             bar.advance(10)
             clock.return_value = 10
             row = bar.view(72, DEFAULT_STYLE)[0]
-            self.assertIn("1.0 MiB/s 00:00:10 (℮ 00:00:50)", row)
+            self.assertIn("1.0 MiB/s 00:00:10 (ETA 00:00:50)", row)
             bar.finish_as_interrupted()
             clock.return_value = 90
             self.assertTrue(
@@ -2556,9 +2558,13 @@ class ProgressTests(TestCase):
             self.assertNotIn("/s", right)
             self.assertEqual(left.index("]"), right.index("]"))
             self.assertEqual(left.index("00:01:00"), right.index("00:01:00"))
+            narrow = [
+                "├ ⠋ A [>]  1/20 00:01:00 (ETA 00:19:00)",
+                "╰ ⠋ B [>]  1/20 00:01:00 (ETA 00:19:00)",
+            ]
             self.assertEqual(
-                measured.view(37, ASCII_STYLE, animation_step=0)[0].replace("A ", "B "),
-                plain.view(37, ASCII_STYLE, animation_step=0)[0],
+                group.view(cell_width(narrow[0]), ASCII_STYLE, animation_step=0)[1:],
+                narrow,
             )
             for width in range(90):
                 self.assertLessEqual(
@@ -2579,7 +2585,8 @@ class ProgressTests(TestCase):
             self.assertEqual(bar.total, 36)
             self.assertEqual(group.eta_seconds(), 12)
             self.assertIn(
-                "12/36 files  33% 00:00:06 (℮ 00:00:12)", bar.view(70, DEFAULT_STYLE)[0]
+                "12/36 files  33% 00:00:06 (ETA 00:00:12)",
+                bar.view(70, DEFAULT_STYLE)[0],
             )
 
     def test_deferred_total_is_validated_before_the_transition(self) -> None:
@@ -2652,9 +2659,10 @@ class ProgressTests(TestCase):
             bar.update(60)
             self.assertEqual(bar.eta_seconds(), 20)
 
-    def test_eta_symbol_uses_one_cell_layout_width(self) -> None:
-        self.assertEqual(cell_width(DEFAULT_STYLE.eta.symbol.render()), 1)
-        self.assertEqual(east_asian_width(DEFAULT_STYLE.eta.symbol.text), "N")
+    def test_builtin_styles_use_the_same_eta_label(self) -> None:
+        for style in (DEFAULT_STYLE, DarkStyle(), LightStyle(), ASCIIStyle()):
+            with self.subTest(style=type(style).__name__):
+                self.assertEqual(style.eta.symbol.render(), "ETA")
 
     def test_progress_does_not_inherit_status_text_api(self) -> None:
         progress = Progress(
@@ -2743,7 +2751,7 @@ class ProgressTests(TestCase):
             progress.advance(4)
             expected = (
                 "\033[31mTask\033[0m [#>---]  4/10 "
-                "\033[34msteps\033[0m  40% 00:00:05 (℮ 00:00:08)"
+                "\033[34msteps\033[0m  40% 00:00:05 (ETA 00:00:08)"
             )
 
             self.assertEqual(
@@ -3370,7 +3378,7 @@ class ProgressTests(TestCase):
             ):
                 progress = Progress(label="Task", total=10)
                 progress.advance(4)
-                running = "⠋ Task [#>---]  4/10 00:00:05 (℮ 00:00:08)"
+                running = "⠋ Task [#>---]  4/10 00:00:05 (ETA 00:00:08)"
                 columns = cell_width(running)
                 self.assertEqual(progress.view(columns, ASCII_STYLE), [running])
                 getattr(progress, method)()
@@ -3415,7 +3423,7 @@ class ProgressTests(TestCase):
             progress = Progress(total=10)
             progress.update(4)
 
-            expected = "[#>---]  4/10 00:00:05 (℮ 00:00:08)"
+            expected = "[#>---]  4/10 00:00:05 (ETA 00:00:08)"
             self.assertEqual(
                 progress.view(visible_columns(expected), ASCII_STYLE),
                 [expected],
@@ -3460,7 +3468,7 @@ class ProgressTests(TestCase):
             progress.advance(4)
             clock.return_value = 5
             self.assertEqual(group.eta_seconds(), 7.5)
-            self.assertNotIn("℮", progress.view(50, DEFAULT_STYLE)[0])
+            self.assertNotIn("ETA", progress.view(50, DEFAULT_STYLE)[0])
 
     def test_progress_eta_can_be_hidden(self) -> None:
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
@@ -3476,7 +3484,7 @@ class ProgressTests(TestCase):
         with patch("ansi_footer.widgets._elapsed.monotonic", side_effect=[0, 5]):
             progress = Progress(total=10)
 
-            expected = "[-----]  0/10 00:00:05 (℮ --:--:--)"
+            expected = "[-----]  0/10 00:00:05 (ETA --:--:--)"
             self.assertEqual(
                 progress.view(visible_columns(expected), ASCII_STYLE),
                 [expected],

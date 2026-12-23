@@ -180,10 +180,10 @@ class TreeStyle:
 
 @dataclass(frozen=True)
 class EtaStyle:
-    """Surround the estimate with `open`, a symbol, a space and `close`.
+    """Format the remaining time with `open`, `symbol`, a space and `close`.
 
-    The time appears between the space and the closing segment. Unknown
-    estimates display `--:--:--`.
+    The built-in styles show `(ETA 00:00:08)` for eight seconds remaining
+    and `(ETA --:--:--)` when the estimate is unknown.
     """
 
     open: Segment
@@ -246,7 +246,7 @@ class Style:
     )
     eta: EtaStyle = EtaStyle(
         open=Segment("("),
-        symbol=Segment("℮"),
+        symbol=Segment("ETA"),
         close=Segment(")"),
     )
     ellipsis: Segment = Segment("…")
@@ -284,11 +284,6 @@ class ASCIIStyle(Style):
         last=Segment(". "),
         continuation=Segment("  "),
         indent=Segment("  "),
-    )
-    eta: EtaStyle = EtaStyle(
-        open=Segment("("),
-        symbol=Segment("ETA"),
-        close=Segment(")"),
     )
     ellipsis: Segment = Segment("~")
 
