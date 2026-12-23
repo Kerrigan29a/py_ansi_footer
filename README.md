@@ -211,10 +211,11 @@ The speed stays unknown until the first measured advance. It freezes on
 finish and is the first column omitted in a narrow terminal.
 
 For downloads, pass `scale_bytes=True` and supply every count in bytes.
-The total sets the unit for the count, target and speed. With an unknown
-total the current count sets it. Bytes display as integers, larger units
-as tenths of a KiB, MiB, GiB and so on. Leave `unit` empty in this mode.
-An ordinary `unit="B"` still shows the original integer counts.
+The count and total share a unit based on the total. Until the total is
+known, the current count sets the unit. Byte counts display as integers
+and larger units show one decimal place. The rate uses its own unit, so
+a download can show `0.5/1.0 GiB` at `10.0 MiB/s`. Leave `unit` empty in
+this mode. An ordinary `unit="B"` still shows the original integer counts.
 
 ```python
 from ansi_footer import Progress

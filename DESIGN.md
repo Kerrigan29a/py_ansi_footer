@@ -143,8 +143,10 @@ replacement needs no cached widths.
 
 In byte mode each snapshot keeps the integer counts for bar fill and
 percentage alongside the formatted numbers used to measure columns.
-The current count, target and speed share a binary scale. A scaled
-number always keeps its unit, even when a sibling can drop its own.
+The count and total share a binary unit. The ETA uses the measured rate
+in bytes per second. Only the displayed rate gets its own binary unit,
+so learning the total cannot change how the speed reads. A scaled number
+always keeps its unit, even when a sibling can drop its own.
 
 Every bar uses `ProgressStyle.head` where a thick stroke meets the thin
 track. The head replaces one filled cell and keeps the bar the same width.

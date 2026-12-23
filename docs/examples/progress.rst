@@ -56,10 +56,9 @@ should be close because both have 30 MiB left at the same measured speed.
 Reading the rate
 ----------------
 
-Now both transfers report exact byte counts. With `scale_bytes=True`,
-the bar chooses a binary unit from the total. Both transfers run for
-40 iterations, but the first advances three MiB at a time. Compare the
-rate column once a few samples have arrived.
+Both transfers report exact byte counts. With `scale_bytes=True`, the
+image counter uses GiB and the patch counter uses MiB. Watch the rate
+column after the first update. Both speeds should appear in MiB/s.
 
 .. literalinclude:: ../../examples/rate.py
    :language: python
@@ -67,7 +66,7 @@ rate column once a few samples have arrived.
    :lineno-match:
    :pyobject: demo
 
-The first rate should be about three times the second. The 40 MiB already
-present in the patch count toward completion and contribute nothing to
-the measured rate. On a narrow terminal, widen the window to reveal the
-rate column.
+Each step adds 8 MiB to the image and 2 MiB to the patch, so the image
+downloads about four times as fast. Its initial 768 MiB count toward
+completion and contribute nothing to the measured rate. On a narrow
+terminal, widen the window to reveal the rate column.

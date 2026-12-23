@@ -37,7 +37,10 @@ def _estimates(
     return rate, _ratio(remaining, rate) if remaining else 0
 
 
-def _format_rate(rate: Optional[float], unit: str) -> str:
+def _format_rate(rate: Optional[float], unit: str, *, scale_bytes: bool) -> str:
+    if scale_bytes and rate is not None:
+        scale, unit = _byte_scale(rate)
+        rate /= scale
     if rate is None:
         value = "--.-"
     elif rate < 0.1:
@@ -47,8 +50,8 @@ def _format_rate(rate: Optional[float], unit: str) -> str:
     return f" {value:>6}{unit}/s"
 
 
-def _byte_scale(size: int) -> tuple[int, str]:
-    """Choose one binary unit for both sides of the counter."""
+def _byte_scale(size: float) -> tuple[int, str]:
+    """Choose a binary unit for a byte count or a rate in bytes per second."""
     scale = 1
     for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"):
         if size < scale * 1024:
@@ -88,8 +91,9 @@ class Progress(StatefulWidget):
     progress made since construction contributes to the estimated speed.
 
     Set `scale_bytes=True` to report raw bytes and display binary units.
-    The total chooses the unit, or the current count until the total is
-    known. Bytes remain integers. KiB through YiB show one decimal place.
+    The count and total share a unit based on the total, or on the count
+    until the total is known. Byte counts remain integers. KiB through YiB
+    show one decimal place. The measured speed selects its own unit.
     A nonempty `unit` with `scale_bytes=True` raises `ValueError`.
 
     `show_marker` controls the state marker shown before a non-empty label.
@@ -229,8 +233,6 @@ class Progress(StatefulWidget):
         scale = 1
         if self._scale_bytes:
             scale, unit_text = _byte_scale(total if total is not None else current)
-            if rate is not None:
-                rate /= scale
         else:
             unit_text = self._unit.render()
             unit_text = f" {unit_text}" if cell_width(unit_text) else ""
@@ -259,7 +261,9 @@ class Progress(StatefulWidget):
             percent=f" {current * 100 // total:3}%"
             if self._show_percent and total is not None
             else "",
-            rate=_format_rate(rate, unit_text) if self._show_rate else "",
+            rate=_format_rate(rate, unit_text, scale_bytes=self._scale_bytes)
+            if self._show_rate
+            else "",
             elapsed=f" {elapsed}" if elapsed else "",
             eta=eta_text if running else "",
             eta_width=cell_width(eta_text),
