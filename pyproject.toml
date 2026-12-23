@@ -33,6 +33,7 @@ dependencies = [
 ]
 
 [project.urls]
+Documentation = "https://www.javierescalada.es/py_ansi_footer/"
 Repository = "https://github.com/Kerrigan29a/py_ansi_footer"
 Issues = "https://github.com/Kerrigan29a/py_ansi_footer/issues"
 

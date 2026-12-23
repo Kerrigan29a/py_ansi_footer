@@ -1,12 +1,13 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:
     inputs:
+      pages:
+        type: boolean
+        default: false
       release:
         type: boolean
         default: false
@@ -55,7 +56,13 @@ jobs:
       - name: Check the manual and example excerpts
         run: |
           python -m ty check docs/conf.py
-          python -m sphinx -W --keep-going -b html docs build/docs
+          python -m sphinx -W --keep-going -d build/doctrees -b html docs build/docs
+
+      - name: Save the manual for GitHub Pages
+        if: inputs.pages
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/docs
 
       - name: Build and verify wheel and source distribution
         run: python scripts/verify_distributions.py

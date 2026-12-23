@@ -31,6 +31,12 @@ autodoc_preserve_defaults = True
 autodoc_typehints_format = "short"
 html_title = "ansi-footer"
 html_theme = "furo"
+html_theme_options = {
+    "announcement": (
+        'This manual tracks <a href="https://github.com/Kerrigan29a/py_ansi_footer/tree/main">main</a>'
+        " and may include features not yet on PyPI."
+    )
+}
 html_show_sourcelink = False
 
 

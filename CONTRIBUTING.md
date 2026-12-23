@@ -51,7 +51,7 @@ Use Sphinx's `literalinclude` to show the code. Select a function with
 `:pyobject:` or a smaller step with `:start-at:` and `:end-at:`.
 This keeps excerpts in sync when lines move.
 
-Build the manual from the repository root.
+To preview the manual locally, run these commands from the repository root.
 
 ```console
 python -m pip install -e ".[docs]"
@@ -61,21 +61,28 @@ python -m sphinx -W -b html docs build/docs
 Start at `build/docs/index.html` and follow **Worked examples**. Opening
 a nested HTML file directly in Safari can leave it without styles.
 
-CI builds the manual once and treats warnings such as missing code
-excerpts as errors. The build reads the example code without running it.
-The regular checks run the scripts and docstring examples without requiring
-the documentation dependencies.
+Commit the sources and leave `build/` out of Git. CI builds the manual
+once and treats warnings such as missing code excerpts as errors. Sphinx
+reads the examples without running them. The regular checks run the scripts
+and docstring examples without requiring the documentation dependencies.
+
+The [published manual](https://www.javierescalada.es/py_ansi_footer/) tracks
+`main`. On each push to that branch, [CI and Pages](.github/workflows/cd.docs.yml)
+runs the shared checks, then publishes the HTML from that run to GitHub
+Pages. Pull requests, release tags and TestPyPI runs validate the manual
+without deploying it.
 
 ## CI and publishing
 
-[CI](.github/workflows/ci.yml) runs for pushes to `main` and pull requests
-targeting `main`. It builds the source archive and wheel once on Python 3.15,
-checks both with Twine and installs each in isolation. It tests that wheel
+[CI](.github/workflows/ci.yml) runs directly on pull requests targeting
+`main` and is reused by each deployment workflow. It builds the source
+archive and wheel once on Python 3.15, checks both with Twine and installs
+each in isolation. It tests that wheel
 on Linux with Python 3.9 through 3.15, including free-threaded 3.14 and 3.15.
 It also runs the wheel on macOS and Windows with Python 3.15. The terminal
 tests use native pseudoterminals on macOS and Linux and ConPTY on Windows.
 
-The two publishing workflows have separate triggers and destinations. Each
+The two package workflows have separate triggers and destinations. Each
 calls CI and uploads the two files from that run only after all checks pass.
 Only the upload job uses the matching token.
 
