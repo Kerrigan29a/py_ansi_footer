@@ -25,8 +25,8 @@ _STYLES = {
 }
 
 
-def demo_parser(description: str) -> ArgumentParser:
-    """Build the common parser before adding example-specific options."""
+def parse_style_argument(description: str) -> Style:
+    """Read the demo style, querying the background only in automatic mode."""
     parser = ArgumentParser(description=description)
     parser.add_argument(
         "--style",
@@ -34,19 +34,11 @@ def demo_parser(description: str) -> ArgumentParser:
         default="auto",
         help="Footer style to use.",
     )
-    return parser
-
-
-def select_style(name: str) -> Style:
-    """Query the terminal background only for automatic selection."""
+    name = parser.parse_args().style
     if name == "auto":
         name = "dark" if has_dark_background() else "light"
         print(f"Using {type(_STYLES[name]).__name__}.")
     return _STYLES[name]
-
-
-def parse_style_argument(description: str) -> Style:
-    return select_style(demo_parser(description).parse_args().style)
 
 
 def pause(seconds: float) -> None:

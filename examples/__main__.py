@@ -1,33 +1,49 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-"""Run one short example for each built-in widget."""
+"""Run the widget gallery, then the examples that combine several features."""
 
+import adaptive_tree
+import bouncing
+import compact_tree
+import dynamic_pipeline
 import group
 import group_all
 import group_any
+import outcomes
 import progress
+import rate
 import slot
 import status
 import subtotals
 import text
+import thread_pool
+import unknown_total
 from _demo import parse_style_argument
 
 
 def main() -> None:
     style = parse_style_argument(__doc__)
-    for name, run in (
-        ("Text", text.demo),
-        ("Status", status.demo),
-        ("Progress", progress.demo),
-        ("Subtotals", subtotals.demo),
-        ("Slot", slot.demo),
-        ("Group", group.demo),
-        ("GroupAll", group_all.demo),
-        ("GroupAny", group_any.demo),
+    for example in (
+        text,
+        status,
+        progress,
+        subtotals,
+        slot,
+        group,
+        group_all,
+        group_any,
+        unknown_total,
+        rate,
+        outcomes,
+        bouncing,
+        compact_tree,
+        adaptive_tree,
+        dynamic_pipeline,
+        thread_pool,
     ):
-        print(f"\n{name}")
-        run(style)
+        print(f"\n{example.__name__}.py  {example.__doc__}")
+        example.demo(style)
 
 
 if __name__ == "__main__":

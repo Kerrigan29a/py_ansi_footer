@@ -36,14 +36,22 @@ python scripts/verify.py
 
 Ruff and ty target Python 3.9. The test stage checks types with mypy on the
 current interpreter, runs the unit tests and exercises the examples outside
-the checkout. Run `python examples` to see the widget gallery in a terminal.
-Add standalone examples to `examples/` with a `--style` option. Use
+the checkout. On Windows with Python 3.10 or later, install
+`pywinpty==3.1.2` to run the ConPTY integration test. Only the test host
+uses this package.
+
+Run `make demo` to see the gallery in a terminal. To check marker alignment,
+run `make demo EXAMPLE=bouncing` and resize between 27 and 28 columns
+while the spinner runs. The track should appear at 28 columns and disappear
+at 27. The label should stay in the same column from the pending marker
+through the final check mark. Repeat with `STYLE=ascii` to check the ASCII
+markers.
+
+Add standalone examples to `examples/` with a `--style` option and a
+`demo(style)` function. Include the module in `examples/__main__.py`. Use
 `pause()` from `_demo.py` for simulated delays so redirected runs skip
 them. Verification runs the gallery and each script whose name does not
 start with `_`.
-On Windows with Python 3.10 or later, install
-`pywinpty==3.1.2` to run the ConPTY integration test. Only the test host
-uses this package.
 
 To try an unreleased change in another project, activate that project's
 environment and run `python -m pip install -e /path/to/py_ansi_footer`.

@@ -5,8 +5,10 @@ Choose a task below. Each walkthrough explains what to watch in the terminal,
 then shows the lines that produce it. The line numbers refer to the runnable
 script, including when a step shows only part of a function.
 
-Run a command from the repository root in an interactive terminal. For
-example, to follow a retry with a dark color scheme, run
+Run `make demo` or `python examples` from the repository root in an
+interactive terminal. The gallery runs every example and prints its
+filename. To repeat just the installation plan, run
+`make demo EXAMPLE=group`. To follow a retry with a dark color scheme, run
 `python examples/outcomes.py --style dark`. Use `--style ascii` to compare
 the same example without color or Unicode markers.
 

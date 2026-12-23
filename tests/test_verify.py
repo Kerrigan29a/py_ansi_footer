@@ -14,27 +14,14 @@ class SourceVerificationTests(TestCase):
         self.assertEqual(verify.main("test"), 0)
         checks = [call.args[0] for call in run.call_args_list]
         self.assertIn("widget gallery", checks)
-        for name in (
-            "text",
-            "status",
-            "bouncing",
-            "progress",
-            "subtotals",
-            "slot",
-            "group",
-            "group_all",
-            "group_any",
-            "dynamic_pipeline",
-            "thread_pool",
-            "unknown_total",
-            "rate",
-            "compact_tree",
-            "adaptive_tree",
-            "pending",
-            "outcomes",
-        ):
-            self.assertIn(f"example {name}.py", checks)
-        self.assertNotIn("example _demo.py", checks)
+        scripts = [
+            f"example {path.name}"
+            for path in verify.EXAMPLES.glob("*.py")
+            if not path.name.startswith("_")
+        ]
+        self.assertCountEqual(
+            [label for label in checks if label.startswith("example ")], scripts
+        )
 
     @patch("scripts.verify.run_check", return_value=0)
     def test_ci_stages_cover_the_local_checks_once(self, run: Mock) -> None:

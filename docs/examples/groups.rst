@@ -12,8 +12,10 @@ may need only one working mirror.
 Allowing an optional failure
 ----------------------------
 
-The installation contains a package and an optional cache. The package
-can finish once the download and verification have succeeded.
+Add the entire installation plan up front. Watch `Verify files` while the
+package downloads. Its `•` matches the tree branches (`o` in ASCII).
+Calling :meth:`Status.start` replaces the bullet with a spinner and starts
+the clock for that step.
 
 .. literalinclude:: ../../examples/group.py
    :language: python
@@ -30,7 +32,7 @@ successful. Both outcomes remain visible in the tree.
    :language: python
    :lineno-match:
    :pyobject: demo
-   :start-at: cache = install.add
+   :start-at: cache.start()
    :dedent:
 
 .. _examples/group_all.py:
@@ -69,38 +71,6 @@ Observe the time between the first success and the group outcome.
 Calling :meth:`GroupAny.finish` while the fallback is running would raise
 `RuntimeError`. The widget has no knowledge of how to cancel real network
 operations.
-
-.. _examples/pending.py:
-
-Showing steps before they start
--------------------------------
-
-Run `python examples/pending.py` to simulate a local Lean installation.
-Compare the default bullet (`--marker 3`) with an open circle
-(`--marker 1`) or a middle dot (`--marker 2`). The ASCII style uses `o`.
-
-Each :class:`Slot` starts with a static row. The pending marker copies
-the branch color. The group headings have no marker.
-
-.. literalinclude:: ../../examples/pending.py
-   :language: python
-   :caption: `python examples/pending.py` · :download:`Full script <../../examples/pending.py>` · :ref:`Setup <download-setup>`
-   :lineno-match:
-   :pyobject: demo
-   :end-at: queue(root, "Clean up")
-
-The active slot switches to :class:`Status` or :class:`Progress`.
-Starting the clock here excludes time spent waiting. The offline check
-uses one bar for both commands. :meth:`Progress.update` changes the label
-and count together while the timer keeps running. On completion, another
-static row shows the result and duration in the same position.
-
-.. literalinclude:: ../../examples/pending.py
-   :language: python
-   :lineno-match:
-   :pyobject: demo
-   :start-at: with auto_refresh(footer):
-   :dedent:
 
 .. _examples/compact_tree.py:
 
