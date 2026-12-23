@@ -231,10 +231,17 @@ In the [thread pool example](examples/thread_pool.py) a worker calls
 
 The counter at `start()` includes the initial offset and any changes made
 while pending. Learning the total later preserves the observations already
-made. The ETA uses the net increase since activation to measure speed
+made. The automatic ETA uses the net increase since activation to measure speed
 and the current count to compute the remaining work. Both the row and
 its parent use the same calculation. A correction at or below the starting
 count leaves the estimate unknown until progress exceeds that count again.
+
+An application that knows the [size of each file](examples/custom_eta.py)
+can supply its own remaining seconds with each count. The widget validates
+the value on the calling thread and stores it with the count and label under
+one lock. The row and parent group use the same rule to select the estimate.
+Redrawing leaves the supplied value unchanged. The application controls
+when to collect samples and when to resume automatic estimation.
 
 A download can reach its byte count and then fail verification. Reaching
 the total therefore leaves the state unchanged. Recording the
@@ -299,6 +306,7 @@ start, so rendering itself never consumes keystrokes.
 - [Layout properties](tests/test_properties.py) cover cell budgets, rounding, result counts and changed rows across many inputs.
 - [Widget tests](tests/test_widgets.py) exercise layout, outcomes and concurrent updates.
 - [Pending tasks](tests/test_pending.py) check marker colors, activation and queue time.
+- [Progress estimates](tests/test_progress_eta.py) cover supplied durations, unknown estimates and parallel groups.
 - [Activity bar tests](tests/test_bouncing.py) check label alignment across resizes, block motion and final outcomes.
 - [Subtotal tests](tests/test_subtotals.py) cover classification, reclassification and color boundaries.
 - [Footer tests](tests/test_footer.py) simulate resizes and failures during drawing and cleanup.

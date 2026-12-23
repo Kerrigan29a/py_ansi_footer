@@ -85,7 +85,9 @@ def _count_line(row: ProgressRow, columns: int, style: Style) -> str:
     suffix = row.elapsed
     if len(suffix) > available:
         return text
-    if cell_width(row.rate) + len(suffix) <= available:
+    if len(suffix) + row.eta_width <= available:
+        suffix += row.eta
+    if cell_width(row.rate) + cell_width(suffix) <= available:
         suffix = row.rate + suffix
     return _pad(text, columns - cell_width(suffix)) + suffix if suffix else text
 

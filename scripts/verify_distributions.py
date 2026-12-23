@@ -33,8 +33,9 @@ with Footer(stream=StringIO()) as footer:
     progress.start()
     assert progress.state is StatusState.RUNNING
     with auto_refresh(footer):
-        progress.advance()
+        progress.advance(eta_seconds=42)
         progress.set_total(2)
+    assert progress.eta_seconds() == 42
     assert progress.view(8, ASCIIStyle()) == ["##.. 1/2"]
     checks = footer.add(Subtotals(total=2, categories={"ok": "+", "failed": "-"}))
     checks.advance("failed")

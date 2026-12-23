@@ -70,3 +70,26 @@ Each step adds 8 MiB to the image and 2 MiB to the patch, so the image
 downloads about four times as fast. Its initial 768 MiB count toward
 completion and contribute nothing to the measured rate. On a narrow
 terminal, widen the window to reveal the rate column.
+
+.. _examples/custom_eta.py:
+
+Estimating by size while counting files
+---------------------------------------
+
+The two rows in `python examples/custom_eta.py` follow the same work.
+At **8/16 files** the first row assumes the remaining files will take
+about as long as the first eight. The second row knows that each remaining
+file is five times larger. Compare the ETAs while both rows show the same
+count and nearly identical speed in files per second.
+
+.. literalinclude:: ../../examples/custom_eta.py
+   :language: python
+   :caption: `python examples/custom_eta.py` · :download:`Full script <../../examples/custom_eta.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+
+The second row passes `eta_seconds=None` until it has three samples. Then
+the application multiplies seconds per MiB by the remaining MiB. The
+calculation runs only when a file completes. Omit `eta_seconds` on a later
+call to :meth:`Progress.update` or :meth:`Progress.advance` to return to
+the estimate based on file count.

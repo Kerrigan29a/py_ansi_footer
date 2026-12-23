@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
+"""Check estimates supplied alongside progress counts."""
+
+from typing import Any
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from ansi_footer import ASCIIStyle, GroupAll, GroupAny, GroupEtaMode, Progress
+from ansi_footer.segment import cell_width
+
+CLOCK = "ansi_footer.widgets._elapsed.monotonic"
+STYLE = ASCIIStyle()
+
+
+class ProgressEtaTests(TestCase):
+    def test_row_and_group_share_the_estimate_without_changing_the_rate(self) -> None:
+        with patch(CLOCK, return_value=0) as clock:
+            group = GroupAll("Install", eta_mode=GroupEtaMode.PARALLEL).start()
+            bar = group.add(
+                Progress(total=100, unit="files", show_rate=True, show_percent=True)
+            ).start()
+            clock.return_value = 5
+            bar.update(25, label="Extract", eta_seconds=42)
+            self.assertEqual(bar.eta_seconds(), 42)
+            self.assertEqual(group.eta_seconds(), 42)
+            heading, row = group.view(100, STYLE)
+            self.assertTrue(heading.endswith("(ETA 00:00:42)"))
+            self.assertIn("Extract", row)
+            self.assertTrue(
+                row.endswith("25/100 files  25%    5.0 files/s 00:00:05 (ETA 00:00:42)")
+            )
+
+            clock.return_value = 10
+            self.assertTrue(bar.view(100, STYLE)[0].endswith("(ETA 00:00:42)"))
+            bar.update(25, eta_seconds=None)
+            self.assertIsNone(bar.eta_seconds())
+            self.assertIsNone(group.eta_seconds())
+            for line in group.view(100, STYLE):
+                self.assertTrue(line.endswith("(ETA --:--:--)"))
+            bar.update(25)
+            self.assertEqual(group.eta_seconds(), 30)
+            self.assertTrue(bar.view(100, STYLE)[0].endswith("(ETA 00:00:30)"))
+
+    def test_hidden_estimates_still_participate_in_parallel_groups(self) -> None:
+        for cls, expected in ((GroupAll, 42.2), (GroupAny, 10)):
+            group = cls("Files", eta_mode=GroupEtaMode.PARALLEL).start()
+            first = group.add(Progress(total=10, show_eta=False)).start()
+            second = group.add(Progress(total=10)).start()
+            first.advance(eta_seconds=42.2)
+            second.advance(eta_seconds=10)
+            self.assertNotIn("ETA", first.view(70, STYLE)[0])
+            self.assertEqual(group.eta_seconds(), expected)
+            second.advance(eta_seconds=None)
+            self.assertEqual(group.eta_seconds(), 42.2)
+            self.assertTrue(group.view(70, STYLE)[0].endswith("(ETA 00:00:43)"))
+
+    def test_advance_resumes_automatic_estimation_and_respects_task_state(self) -> None:
+        with patch(CLOCK, return_value=0) as clock:
+            bar = Progress(total=10, label="Read")
+            bar.update(2, eta_seconds=30)
+            self.assertIsNone(bar.eta_seconds())
+            self.assertNotIn("ETA", bar.view(60, STYLE)[0])
+            bar.start()
+            self.assertEqual(bar.eta_seconds(), 30)
+            clock.return_value = 2
+            bar.advance(2)
+            self.assertEqual(bar.eta_seconds(), 6)
+            bar.advance(6, eta_seconds=12)
+            self.assertEqual(bar.eta_seconds(), 0)
+            bar.finish_as_success()
+            self.assertIsNone(bar.eta_seconds())
+            self.assertNotIn("ETA", bar.view(60, STYLE)[0])
+            with self.assertRaises(RuntimeError):
+                bar.update(10, eta_seconds=1)
+
+    def test_estimate_can_arrive_before_the_total(self) -> None:
+        bar = Progress(total=None, unit="files", show_elapsed=False).start()
+        bar.update(25, eta_seconds=0.1)
+        self.assertTrue(bar.view(40, STYLE)[0].endswith("(ETA 00:00:01)"))
+        self.assertEqual(bar.view(8, STYLE), ["25 files"])
+        bar.set_total(100)
+        self.assertEqual(bar.eta_seconds(), 0.1)
+        self.assertTrue(bar.view(40, STYLE)[0].endswith("(ETA 00:00:01)"))
+
+    def test_invalid_update_leaves_label_count_and_eta_untouched(self) -> None:
+        bar = Progress(total=10, label="First", show_elapsed=False).start()
+        bar.update(2, eta_seconds=4)
+        original = bar.view(60, STYLE, animation_step=0)
+        callback = Mock()
+        invalid: tuple[Any, ...] = (True, "5", callback)
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(TypeError):
+                bar.update(3, label="New", eta_seconds=value)
+        callback.assert_not_called()
+        for value in (-1, float("inf"), float("-inf"), float("nan"), 10**400):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                bar.advance(eta_seconds=value)
+        with self.assertRaises(ValueError):
+            bar.update(11, label="New", eta_seconds=1)
+        self.assertEqual(bar.view(60, STYLE, animation_step=0), original)
+
+    def test_multiday_estimate_reserves_cells_after_interruption(self) -> None:
+        bar = Progress(total=10, label="Test", show_elapsed=False).start()
+        bar.update(2, eta_seconds=86400.5)
+        for width in range(65):
+            self.assertLessEqual(cell_width(bar.view(width, STYLE)[0]), width)
+        row = bar.view(64, STYLE)[0]
+        self.assertTrue(row.endswith("(ETA 1d 00:00:01)"))
+        bar.finish_as_interrupted()
+        self.assertIsNone(bar.eta_seconds())
+        self.assertEqual(bar.view(64, STYLE)[0], "!" + row[1:].split(" (ETA")[0])

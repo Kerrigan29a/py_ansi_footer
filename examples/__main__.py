@@ -6,6 +6,7 @@
 import adaptive_tree
 import bouncing
 import compact_tree
+import custom_eta
 import dynamic_pipeline
 import group
 import group_all
@@ -35,6 +36,7 @@ def main() -> None:
         group_any,
         unknown_total,
         rate,
+        custom_eta,
         outcomes,
         bouncing,
         compact_tree,

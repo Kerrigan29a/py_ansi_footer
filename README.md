@@ -83,7 +83,7 @@ To focus on one widget, run its file directly.
 | `GroupAll` | `python examples/group_all.py` | One failed check fails the whole group. |
 | `GroupAny` | `python examples/group_any.py` | One mirror succeeds and the application stops the remaining check. |
 
-The second half of the gallery combines widgets in larger examples.
+The remaining examples explore timing, layout and background work.
 
 - `python examples/bouncing.py` shows activity when there is nothing to
   count. Watch the bullet turn into a spinner as cleanup starts. Narrow
@@ -92,6 +92,8 @@ The second half of the gallery combines widgets in larger examples.
 - `python examples/unknown_total.py` turns a count into a bar when a
   manifest arrives.
 - `python examples/rate.py` compares the average speed of two transfers.
+- `python examples/custom_eta.py` compares estimates based on file count
+  and file size while both rows display files per second.
 - `python examples/outcomes.py` moves failed files into the verified
   subtotal when a retry succeeds.
 - `python examples/compact_tree.py` shows how a tree fits a short terminal.
@@ -189,7 +191,7 @@ keep it, or pass `label=""` to clear it.
 
 If the total is unknown, start with `Progress(total=None)`. The row shows
 the count and unit, with optional speed and elapsed time. Call
-`set_total(n)` once to add a bar and enable the ETA. The
+`set_total(n)` once to add a bar and enable the automatic ETA. The
 count and timer carry over. The total must cover all completed work. You
 can also finish without ever supplying a total.
 
@@ -209,6 +211,8 @@ the total. On narrow terminals the percentage can replace the ratio.
 Without a percentage, the label shortens to keep the count visible.
 Numbers, units and times appear in full or are omitted. Widening the
 terminal restores the missing fields.
+
+### Speed and remaining time
 
 Waiting time and work already complete at `start()` are excluded from
 the estimate. Pass a resumed transfer's offset as `current` or set it
@@ -243,6 +247,25 @@ At the total, `eta_seconds()` returns zero until the bar finishes. After
 any outcome it returns `None`. The ETA disappears while the bar and elapsed
 time stay in place. Passing `show_eta=False` hides the estimate on this
 row while allowing a parent group to query it.
+
+When files vary in size, your application can estimate time from bytes
+while the bar counts files. Supply remaining seconds with the count.
+
+```python
+from ansi_footer import Progress
+
+bar = Progress(label="Extract", total=100, unit="files", show_rate=True).start()
+bar.update(12, eta_seconds=None)  # Gathering samples.
+bar.update(25, eta_seconds=42)
+assert bar.eta_seconds() == 42
+bar.advance()  # Resume automatic estimation.
+```
+
+Both `update()` and `advance()` accept `eta_seconds`. A finite nonnegative
+number supplies the estimate, even before the total is known. Pass `None`
+to show an unknown ETA. Each value stays fixed across refreshes until the
+next count update. Omitting the argument or passing `"auto"` restores the
+average-rate estimate. Percentages and speed still use the visible count.
 
 ### Subtotals
 

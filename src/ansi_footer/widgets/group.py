@@ -6,11 +6,10 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from enum import Enum, auto
-from math import isfinite
-from numbers import Real
 from threading import RLock
 from typing import Optional, TypeVar
 
+from ansi_footer._validation import validate_eta_seconds
 from ansi_footer._widget import Widget, WidgetT
 from ansi_footer.segment import Segment, cell_width, clip_text, fit_text
 from ansi_footer.style import Style
@@ -326,14 +325,4 @@ def _eta_for(widget: Widget) -> Optional[float]:
     eta_seconds = getattr(widget, "eta_seconds", None)
     if not callable(eta_seconds):
         return None
-    eta = eta_seconds()
-    if eta is None:
-        return None
-    if isinstance(eta, bool) or not isinstance(eta, Real):
-        raise TypeError("eta_seconds() must return a real number or None")
-    value = float(eta)
-    if not isfinite(value) or value < 0:
-        raise ValueError(
-            "eta_seconds() must return a finite non-negative real number or None"
-        )
-    return value
+    return validate_eta_seconds(eta_seconds())
