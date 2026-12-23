@@ -163,9 +163,14 @@ The layout code uses `wcwidth` to measure cells and clip at grapheme boundaries.
 [Styles](src/ansi_footer/style.py) require equal widths within each set of
 markers or tree prefixes so animation and nesting keep text aligned.
 
-Height is a decision for the whole frame. Once the views return, `Footer`
-counts their rows. It leaves two rows available for ordinary output. If
-the tree overflows, the last available row reports how many rows are hidden.
+Height is a decision for the whole frame. `Footer` reserves two rows for
+ordinary output. An optional [layout callback](examples/adaptive_tree.py)
+receives the current width and remaining height. It picks one root before
+any views run. The default path uses all top-level widgets in insertion
+order. Both paths use the same measurement for selection, clipping and
+painting, including when a frame becomes empty.
+
+If the tree overflows, the last available row reports how many rows are hidden.
 The count includes every hidden line of a multiline widget. The renderer
 preserves the original order and never interprets a widget's text or ANSI
 formatting to decide which rows to show.
@@ -257,8 +262,9 @@ commands or flush pending for the next render or cleanup. A later draw
 starts with a fresh reservation.
 
 `Footer.finish()` releases the scrolling margins before requesting the optional
-final view for `clear_on_exit=False`. This protects ordinary output even if
-a custom view raises. Closing the display leaves widget states unchanged.
+final view for `clear_on_exit=False`. The layout receives the measured width
+and an unlimited height (`None`). This protects ordinary output even if a
+custom view raises. Closing the display leaves widget states unchanged.
 
 On a [stream](src/ansi_footer/_terminal_io.py), a short write gives an exact
 offset to resume from. A write that raises can leave an unknown prefix on screen.

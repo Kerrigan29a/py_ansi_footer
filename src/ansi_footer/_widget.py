@@ -9,7 +9,12 @@ from ansi_footer.style import Style
 
 
 class Widget(Protocol):
-    """Produce terminal rows without writing to the terminal."""
+    """Produce terminal rows without writing to the terminal.
+
+    A class with a compatible `view` method satisfies this protocol
+    automatically. Use `Widget` to annotate the result of a layout
+    that chooses between several types of widgets.
+    """
 
     def view(
         self,

@@ -121,3 +121,32 @@ The count near the top advances even when the file being updated is hidden.
 The default `clear_on_exit=True` releases the live tree. The final `print()`
 leaves one ordinary line in the scrollback. See :ref:`DESIGN:Restoring the
 terminal` for the rules about scrolling margins and resizing.
+
+.. _examples/adaptive_tree.py:
+
+Keeping the running phase in view
+---------------------------------
+
+In `python examples/adaptive_tree.py`, shrink the window to five lines.
+Three live rows remain. The summary replaces the completed steps, leaving
+the current check visible. Shrink again to see the progress bar alone.
+Both groups share that bar, so resizing preserves its count and clock.
+
+.. literalinclude:: ../../examples/adaptive_tree.py
+   :language: python
+   :caption: `python examples/adaptive_tree.py` · :download:`Full script <../../examples/adaptive_tree.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+   :end-at: compact.add(active)
+
+The callback selects a :class:`Widget` from the current frame's budget.
+It can also use `columns` when the choice depends on width. Zero rows
+hide the live display. The final call receives `None` and restores the
+full summary even if the terminal is still too short for the live tree.
+
+.. literalinclude:: ../../examples/adaptive_tree.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: def layout(
+   :dedent:

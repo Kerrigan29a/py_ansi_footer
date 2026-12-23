@@ -19,7 +19,7 @@ from ansi_footer import (
     Progress,
     Subtotals,
 )
-from ansi_footer._frame import fit_footer, plan_update, recovery_commands
+from ansi_footer._frame import fit_footer, live_rows, plan_update, recovery_commands
 from ansi_footer.segment import cell_width
 from ansi_footer.widgets._bars import bar_cells
 
@@ -139,7 +139,9 @@ class LayoutProperties(TestCase):
                 size = terminal_size((len(summary), visible + 3))
                 rows = ["a"] * visible + ["b"] * hidden
                 self.assertEqual(
-                    fit_footer(rows, size, DEFAULT_STYLE.ellipsis),
+                    fit_footer(
+                        rows, size.columns, live_rows(size), DEFAULT_STYLE.ellipsis
+                    ),
                     ["a"] * visible + [summary],
                 )
 

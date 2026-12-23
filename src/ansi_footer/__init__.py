@@ -21,6 +21,7 @@ count or closing the footer leaves task state unchanged.
 __version__ = "0.5.0"
 
 from ansi_footer._errors import PresentationError
+from ansi_footer._widget import Widget
 from ansi_footer.footer import Footer
 from ansi_footer.refresh import auto_refresh
 from ansi_footer.style import (
@@ -77,4 +78,5 @@ __all__ = [
     "Subtotals",
     "Text",
     "TreeStyle",
+    "Widget",
 ]

@@ -46,6 +46,8 @@ Time formatting
 Composition
 -----------
 
+.. autoclass:: Widget
+
 .. autoclass:: Slot
 
 .. autoclass:: Group

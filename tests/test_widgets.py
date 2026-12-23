@@ -570,6 +570,7 @@ class StyleTests(TestCase):
                 "Subtotals",
                 "Text",
                 "TreeStyle",
+                "Widget",
             },
         )
         self.assertNotIn("_validation", ansi_footer.__all__)

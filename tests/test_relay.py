@@ -17,7 +17,7 @@ from threading import Event
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from ansi_footer import Footer, PresentationError, Text, auto_refresh
+from ansi_footer import Footer, PresentationError, Style, Text, auto_refresh
 
 
 def _during_redraw() -> None:
@@ -71,14 +71,20 @@ def _flood() -> None:
     waiting = Event()
     printed = Event()
 
-    class WaitingFooter(Footer):
-        def _view(self, columns: int) -> list[str]:
-            if self._animation_step:
+    class Waiting:
+        def view(
+            self, columns: int, style: Style, *, animation_step: int | None = None
+        ) -> list[str]:
+            if animation_step:
                 waiting.set()
                 assert printed.wait(5)
             return ["Waiting"]
 
-    with WaitingFooter() as footer, auto_refresh(footer, interval=0.005):
+    root = Waiting()
+    with (
+        Footer(layout=lambda columns, rows: root) as footer,
+        auto_refresh(footer, interval=0.005),
+    ):
         assert waiting.wait(5)
         try:
             print("x" * 100_000, flush=True)

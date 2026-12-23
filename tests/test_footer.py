@@ -25,6 +25,7 @@ from ansi_footer import (
     Slot,
     StatusStyle,
     Style,
+    Widget,
 )
 from ansi_footer._windows_console import is_windows_console_input
 from ansi_footer.widgets import Status, Text
@@ -683,6 +684,130 @@ class FooterTests(TestCase):
 
         self.assertIn("~ Ready", stream.getvalue())
 
+    def test_layout_uses_current_stream_size_once_per_frame_and_final_view(
+        self,
+    ) -> None:
+        stream = FilenoStringIO(123)
+        full = Group("Install", show_marker=False, show_elapsed=False)
+        done = full.add(LinesWidget(["Download", "Check hash", "Extract"]))
+        active = full.add(LinesWidget(["Check files"]))
+        budgets: list[tuple[int, int | None]] = []
+
+        def layout(columns: int, available_rows: int | None) -> Widget:
+            self.assertFalse(footer._output_lock.locked())
+            budgets.append((columns, available_rows))
+            return full if available_rows is None or available_rows >= 5 else active
+
+        sizes = [(80, 12), (60, 5), (72, 12), (74, 5), (76, 5)]
+        with (
+            patch("os.isatty", return_value=True),
+            patch(
+                "os.get_terminal_size", side_effect=[os.terminal_size(s) for s in sizes]
+            ) as measure,
+            Footer(
+                stream=stream, layout=layout, style=ASCIIStyle(), clear_on_exit=False
+            ) as footer,
+        ):
+            for index in range(4):
+                footer.render()
+                frame = "\n".join(footer._previous)
+                self.assertEqual(frame.count("Check files"), 1)
+                self.assertEqual("Download" in frame, index % 2 == 0)
+                self.assertEqual(measure.call_count, index + 1)
+        self.assertEqual(measure.call_count, 5)
+        self.assertTrue(all(call.args == (123,) for call in measure.call_args_list))
+        self.assertEqual(budgets, [(80, 10), (60, 3), (72, 10), (74, 3), (76, None)])
+        self.assertEqual(done.animation_steps, [0, 2, 4])
+        self.assertEqual(active.animation_steps, [0, 1, 2, 3, 4])
+        self.assertTrue(
+            stream.getvalue().endswith(
+                "\nInstall\n. Download\n  Check hash\n  Extract\n. Check files\n"
+            )
+        )
+
+    def test_layout_distinguishes_zero_live_rows_from_the_final_snapshot(self) -> None:
+        stream = TerminalStringIO()
+        active = SpyColumnsWidget()
+        slot = Slot()
+        slot.set(active)
+        budgets: list[int | None] = []
+
+        def layout(columns: int, available_rows: int | None) -> Slot | None:
+            budgets.append(available_rows)
+            return None if available_rows == 0 else slot
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "40", "LINES": "5"}),
+            Footer(stream=stream, layout=layout, clear_on_exit=False) as footer,
+        ):
+            footer.render()
+            os.environ["LINES"] = "2"
+            footer.render()
+            self.assertEqual(footer._previous, [])
+            os.environ["LINES"] = "1"
+            os.environ["COLUMNS"] = "48"
+            footer.render()
+        self.assertEqual(budgets, [3, 0, 0, None])
+        self.assertEqual(active.columns, [40, 48])
+        self.assertEqual(active.animation_steps, [0, 3])
+        self.assertTrue(stream.getvalue().endswith("\nRunning\n"))
+
+    def test_layout_keeps_default_clipping_and_owns_the_whole_budget(self) -> None:
+        root = LinesWidget(["A", "B", "C", "D"])
+        with (
+            patch.dict(os.environ, {"COLUMNS": "40", "LINES": "5"}),
+            Footer(
+                stream=TerminalStringIO(), layout=lambda columns, rows: root
+            ) as footer,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "layout"):
+                footer.add(Text("Extra"))
+            footer.render()
+            self.assertEqual(footer._previous, ["A", "B", "… 2 more rows"])
+        self.assertEqual(root.animation_steps, [0])
+
+    def test_layout_skips_redirection_and_missing_live_dimensions(self) -> None:
+        def unexpected(columns: int, available_rows: int | None) -> Widget:
+            raise AssertionError("no layout should run")
+
+        redirected = StringIO()
+        with Footer(
+            stream=redirected, layout=unexpected, clear_on_exit=False
+        ) as footer:
+            footer.render()
+        self.assertEqual(redirected.getvalue(), "")
+        terminal = TerminalStringIO()
+        with Footer(stream=terminal, layout=unexpected) as footer:
+            footer.render()
+        self.assertEqual(terminal.getvalue(), "")
+
+    def test_layout_failure_precedes_output_and_preserves_the_animation_step(
+        self,
+    ) -> None:
+        stream = TerminalStringIO()
+        root = LinesWidget(["Active"])
+
+        def layout(columns: int, available_rows: int | None) -> Widget:
+            if columns == 32:
+                raise ValueError("layout failed")
+            return root
+
+        with (
+            patch.dict(os.environ, {"COLUMNS": "40", "LINES": "5"}),
+            Footer(stream=stream, layout=layout) as footer,
+        ):
+            footer.render()
+            before = stream.getvalue()
+            with (
+                patch.dict(os.environ, {"COLUMNS": "32"}),
+                self.assertRaisesRegex(ValueError, "layout failed"),
+            ):
+                footer.render()
+            self.assertEqual(stream.getvalue(), before)
+            self.assertEqual(footer.columns, 40)
+            footer.render()
+        self.assertEqual(root.animation_steps, [0, 1])
+
     def test_overflow_preserves_leading_rows_and_summarizes_the_rest(
         self,
     ) -> None:
@@ -820,7 +945,7 @@ class FooterTests(TestCase):
         widget.lines = []
         with (
             patch.dict(os.environ, {"COLUMNS": "120", "LINES": "5"}),
-            patch.object(footer, "clear", side_effect=RuntimeError("clear failed")),
+            patch.object(footer, "_release", side_effect=RuntimeError("clear failed")),
             self.assertRaisesRegex(RuntimeError, "clear failed"),
         ):
             footer.render()
@@ -942,7 +1067,7 @@ class FooterTests(TestCase):
                     side_effect=AssertionError("Windows setup was repeated"),
                 ),
                 patch(
-                    "ansi_footer.footer._terminal_size",
+                    "ansi_footer.footer._terminal_dimensions",
                     side_effect=AssertionError("geometry was queried"),
                 ),
                 patch(
@@ -1389,11 +1514,12 @@ class FooterTests(TestCase):
         widget.lines = []
         resize_start = len(stream.getvalue())
         with patch(
-            "ansi_footer.footer._terminal_size",
-            side_effect=(os.terminal_size((80, 8)), os.terminal_size((80, 5))),
-        ):
+            "ansi_footer.footer._terminal_dimensions",
+            return_value=os.terminal_size((80, 8)),
+        ) as measure:
             footer.render()
 
+        measure.assert_called_once_with(stream)
         self.assertEqual(stream.getvalue()[resize_start:], DETACH)
 
     def test_render_retries_conservatively_after_same_height_failure(self) -> None:
@@ -1945,7 +2071,7 @@ class FooterTests(TestCase):
         footer = Footer(stream=stream)
         footer.set_title("Running")
 
-        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+        with patch.object(footer, "_clear", side_effect=RuntimeError("clear failed")):
             with self.assertRaises(RuntimeError):
                 footer.finish()
 
@@ -1956,7 +2082,7 @@ class FooterTests(TestCase):
         footer = Footer(stream=stream)
         footer.set_title("Running")
 
-        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+        with patch.object(footer, "_clear", side_effect=RuntimeError("clear failed")):
             with self.assertRaisesRegex(RuntimeError, "clear failed"):
                 footer.finish()
 
@@ -2058,7 +2184,7 @@ class FooterTests(TestCase):
         footer = Footer(stream=stream)
         footer.add(Status("Ready", show_elapsed=False))
 
-        with patch.object(footer, "clear", side_effect=RuntimeError("clear failed")):
+        with patch.object(footer, "_clear", side_effect=RuntimeError("clear failed")):
             with self.assertRaises(RuntimeError):
                 footer.finish()
 
@@ -2214,7 +2340,7 @@ class FooterTests(TestCase):
 
         with patch.object(
             footer,
-            "clear",
+            "_clear",
             side_effect=PresentationError("clear failed"),
         ):
             with self.assertRaisesRegex(PresentationError, "clear failed"):

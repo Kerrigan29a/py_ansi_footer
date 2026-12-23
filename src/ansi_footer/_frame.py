@@ -35,9 +35,15 @@ class FrameUpdate:
     bottom: int
 
 
-def fit_footer(lines: list[str], size: terminal_size, ellipsis: Segment) -> list[str]:
-    """Reserve room for normal output and summarize rows beyond the viewport."""
-    capacity = size.lines - _MIN_NORMAL_OUTPUT_LINES
+def live_rows(size: terminal_size) -> int:
+    """Reserve space for ordinary output before selecting the root widget."""
+    return max(0, size.lines - _MIN_NORMAL_OUTPUT_LINES)
+
+
+def fit_footer(
+    lines: list[str], columns: int, capacity: int, ellipsis: Segment
+) -> list[str]:
+    """Summarize rows beyond the live budget given to the layout."""
     if capacity <= 0:
         return []
     if len(lines) <= capacity:
@@ -46,9 +52,9 @@ def fit_footer(lines: list[str], size: terminal_size, ellipsis: Segment) -> list
     hidden = len(lines) - visible
     mark = ellipsis.render()
     summary = f"{mark} {hidden} more rows" if visible else f"{hidden} rows"
-    if cell_width(summary) > size.columns:
+    if cell_width(summary) > columns:
         summary = f"+{hidden}" if visible else str(hidden)
-        if len(summary) > size.columns:
+        if len(summary) > columns:
             summary = mark
     return [*lines[:visible], summary]
 

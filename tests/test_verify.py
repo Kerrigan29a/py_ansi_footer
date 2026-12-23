@@ -29,6 +29,7 @@ class SourceVerificationTests(TestCase):
             "unknown_total",
             "rate",
             "compact_tree",
+            "adaptive_tree",
             "pending",
             "outcomes",
         ):

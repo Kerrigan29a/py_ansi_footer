@@ -91,6 +91,8 @@ Run the following examples separately to try specific behaviors.
   subtotal when a retry succeeds.
 - `python examples/compact_tree.py` shows how a tree fits a short terminal.
   Resize the window during the file check.
+- `python examples/adaptive_tree.py` keeps the active check visible by
+  choosing a tree, a summary or just the progress bar on each frame.
 - `python examples/pending.py` simulates a Lean installation. Pending steps
   use `•` by default. Compare `--marker 1` (○), `--marker 2` (·) and
   `--marker 3` (•). The ASCII style always uses a lowercase `o`.
@@ -112,7 +114,7 @@ Import the following names from `ansi_footer`.
 | Time formatting | `format_elapsed`, `format_eta` |
 | Periodic rendering | `auto_refresh` |
 | Content | `Text`, `Status`, `StatusState`, `Progress`, `Subtotals`, `Segment` |
-| Composition | `Slot`, `Group`, `GroupAll`, `GroupAny`, `GroupEtaMode` |
+| Composition | `Widget`, `Slot`, `Group`, `GroupAll`, `GroupAny`, `GroupEtaMode` |
 | Styles | `Style`, `DEFAULT_STYLE`, `ASCIIStyle`, `DarkStyle`, `LightStyle` |
 | Style components | `StatusStyle`, `ProgressStyle`, `TreeStyle`, `EtaStyle` |
 
@@ -345,8 +347,9 @@ Use `format_elapsed(seconds)` and `format_eta(seconds)` to match the
 built-in clocks. Sum durations before formatting. Elapsed time rounds down
 and remaining time rounds up. Pass `None` for an unknown ETA.
 
-Implement `view(columns, style, *, animation_step=None)`. Return a list of
-strings that fit the supplied column budget, one string per terminal row.
+Any object implementing `view(columns, style, *, animation_step=None)`
+satisfies the `Widget` protocol. Return a list of strings that fit the
+supplied column budget, one string per terminal row.
 An empty list takes no space. Containers pass the animation step through
 to each child.
 
@@ -644,7 +647,43 @@ the last row above the footer. If fewer than two rows
 would remain for ordinary output, the footer keeps the leading rows and
 summarizes the hidden rows on the last line. With just one available line,
 only the row count is shown. A terminal with two rows or fewer hides the
-footer. With `clear_on_exit=False`, the final snapshot contains all rows.
+footer. With `clear_on_exit=False`, the final snapshot can scroll.
+
+### Keeping the active task visible
+
+When the most important task is near the bottom, use `Footer(layout=...)`.
+The callback receives the current width and usable height before clipping.
+It selects one root widget for the entire frame. Return `None` to hide the
+footer. Keep the widgets outside the callback so a resize preserves their
+state.
+
+```python
+from ansi_footer import Footer, Group, Progress, Status
+
+tree = Group("Install")
+tree.add(Status("Download")).finish_as_success()
+active = tree.add(Progress(label="Check files", total=2))
+
+
+def layout(columns, available_rows):
+    if available_rows is None or available_rows >= 3:
+        return tree
+    return active if available_rows else None
+
+
+with Footer(layout=layout, clear_on_exit=False) as footer:
+    for _ in range(2):
+        active.advance()
+        footer.render()
+    active.finish_as_success()
+    tree.finish_as_success()
+```
+
+In a five-line terminal `available_rows` is three. Zero means no live
+space. The final snapshot receives `None` for the height and can show the
+whole tree. A selected root that exceeds the live budget still gets the
+usual overflow summary. Use either a layout callback or `footer.add()`.
+Redirected streams skip the callback entirely.
 
 ### Resizing and cleanup
 

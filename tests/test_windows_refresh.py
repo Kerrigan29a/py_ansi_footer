@@ -135,7 +135,7 @@ def _console_app() -> None:
     drawn = Event()
 
     class Screen(Footer):
-        def _view(self, columns: int) -> list[str]:
+        def _view(self, columns: int, available_rows: int | None) -> list[str]:
             return [f"FRAME-{self._animation_step} 🚀" + padding + "ENDROW"]
 
         def render(self) -> None:

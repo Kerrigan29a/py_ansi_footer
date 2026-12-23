@@ -8,12 +8,13 @@ import sys
 from enum import Enum, auto
 from threading import Lock
 from types import TracebackType
-from typing import Optional, TextIO, TypeVar, Union
+from typing import Callable, Optional, TextIO, TypeVar, Union
 
 from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._frame import (
     FrameUpdate,
     fit_footer,
+    live_rows,
     plan_update,
     recovery_commands,
     release_commands,
@@ -47,6 +48,13 @@ class Footer:
     a final snapshot after releasing the live rows. `style` controls markers,
     bars, tree prefixes and time estimates.
 
+    To select one root widget per frame, pass a function as `layout`.
+    It receives `(columns, available_rows)` and returns a widget or `None`.
+    The live budget excludes space for ordinary output and can be zero.
+    The final snapshot receives `available_rows=None` and may scroll.
+    A footer with a layout owns the whole budget and rejects `add()`.
+    Redirected output skips the callback.
+
     Keep rendering and lifecycle operations on one thread. Workers may update
     built-in widgets. While `auto_refresh` is active, let its timer own rendering.
     A terminal write or flush failure raises `PresentationError`.
@@ -58,6 +66,7 @@ class Footer:
         stream: Optional[TextIO] = None,
         clear_on_exit: bool = True,
         style: Style = DEFAULT_STYLE,
+        layout: Optional[Callable[[int, Optional[int]], Optional[Widget]]] = None,
     ) -> None:
         self._stream = stream if stream is not None else sys.stdout
         self._writer: Union[StreamWriter, WindowsConsoleWriter] = StreamWriter(
@@ -65,6 +74,7 @@ class Footer:
         )
         self._final_output_due = not clear_on_exit
         self._style = style
+        self._layout = layout
         self._widgets: list[Widget] = []
         self._animation_step = 0
         self._footprint_terminal_height: Optional[int] = None
@@ -101,10 +111,14 @@ class Footer:
 
         A custom widget implements `view(columns, style, *, animation_step=None)`
         and returns a list of strings, each within the given cell budget.
-        An empty list takes no space. Adding to a closed footer raises
-        `RuntimeError`.
+        An empty list takes no space. Adding to a closed footer or a footer
+        with a `layout` callback raises `RuntimeError`.
         """
         self._require_open()
+        if self._layout is not None:
+            raise RuntimeError(
+                "a footer with a layout cannot accept additional widgets"
+            )
         self._widgets.append(widget)
         return widget
 
@@ -140,12 +154,12 @@ class Footer:
         if not self._is_terminal:
             return
 
-        terminal_size = _terminal_size(self._stream)
+        terminal_size = _terminal_dimensions(self._stream)
         with self._output_lock:
             self._resume_cleanup()
-            if terminal_size is None:
+            if not terminal_size.columns or not terminal_size.lines:
                 if self._previous:
-                    self._release(None)
+                    self._release(terminal_size)
                 return
 
         terminal_height = terminal_size.lines
@@ -153,9 +167,10 @@ class Footer:
             self._footprint_terminal_height = None
 
         columns = terminal_size.columns
-        lines = self._view(columns)
+        capacity = live_rows(terminal_size)
+        lines = self._view(columns, capacity)
         self._animation_step += 1
-        lines = fit_footer(lines, terminal_size, self._style.ellipsis)
+        lines = fit_footer(lines, columns, capacity, self._style.ellipsis)
         update = plan_update(
             lines,
             terminal_size,
@@ -168,8 +183,8 @@ class Footer:
         with self._output_lock:
             if self._partial_line:
                 return
-            if not lines:
-                self.clear()
+            if not lines and self._previous:
+                self._release(terminal_size)
             elif update is not None:
                 self._apply_update(update, terminal_height)
                 self._footprint_terminal_height = terminal_height
@@ -201,14 +216,21 @@ class Footer:
         if self._finished or not self._is_terminal:
             return
 
-        self._resume_cleanup()
-        if self._previous:
-            self._release(_terminal_size(self._stream))
+        self._clear()
 
-    def _release(self, size: Optional[os.terminal_size]) -> None:
+    def _clear(self) -> Optional[os.terminal_size]:
+        """Return the measurement used for cleanup so the final view can reuse it."""
+        self._resume_cleanup()
+        if not self._previous:
+            return None
+        size = _terminal_dimensions(self._stream)
+        self._release(size)
+        return size
+
+    def _release(self, size: os.terminal_size) -> None:
         height = self._footprint_terminal_height
         bottom = None
-        if size is not None and size.lines == height:
+        if size.columns and size.lines == height:
             bottom = size.lines - len(self._previous)
         try:
             self._write(release_commands(bottom))
@@ -231,9 +253,11 @@ class Footer:
             return
         try:
             # Release the terminal before calling user code for the final view.
-            self.clear()
-            if self._is_terminal and self._final_output_due:
-                self._write_final_output()
+            if self._is_terminal:
+                size = self._clear()
+                if self._final_output_due:
+                    size = size or _terminal_dimensions(self._stream)
+                    self._write_final_output(size.columns)
         except BaseException as error:
             try:
                 self._restore_title_if_needed()
@@ -298,15 +322,20 @@ class Footer:
 
         return self._columns
 
-    def _view(self, columns: int) -> list[str]:
-        widgets = snapshot_children(self._widgets)
+    def _view(self, columns: int, available_rows: Optional[int]) -> list[str]:
+        widgets = self._widgets
+        if self._layout is not None:
+            root = self._layout(columns, available_rows)
+            if root is None:
+                return []
+            widgets = [root]
+        widgets = snapshot_children(widgets)
         blocks = view_children(widgets, columns, self._style, self._animation_step)
         return [line for block in blocks for line in block]
 
-    def _write_final_output(self) -> None:
-        dimensions = _terminal_dimensions(self._stream)
-        columns = dimensions.columns or self._columns or _FALLBACK_TEXT_WIDTH
-        lines = self._view(columns)
+    def _write_final_output(self, width: int) -> None:
+        columns = width or self._columns or _FALLBACK_TEXT_WIDTH
+        lines = self._view(columns, None)
         if not lines:
             return
 
@@ -334,13 +363,6 @@ class Footer:
     def _require_open(self) -> None:
         if self._finished:
             raise RuntimeError("finished footer cannot be used")
-
-
-def _terminal_size(stream: TextIO) -> Optional[os.terminal_size]:
-    dimensions = _terminal_dimensions(stream)
-    if not dimensions.columns or not dimensions.lines:
-        return None
-    return dimensions
 
 
 def _terminal_dimensions(stream: TextIO) -> os.terminal_size:
