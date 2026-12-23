@@ -5,6 +5,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from itertools import count
 from time import monotonic
 from typing import Optional
 
@@ -39,11 +40,12 @@ def track(width: int, elapsed: float, bar: ProgressStyle) -> str:
 
 
 class Bouncing:
-    """Use a regular status for compact displays and the final outcome."""
+    """Keep the status marker and label in place as the track comes and goes."""
 
     def __init__(self, label: str) -> None:
         self.label = label
         self.status = Status(label)
+        self._steps = count()
         self.started = monotonic()
 
     @property
@@ -53,12 +55,18 @@ class Bouncing:
     def view(
         self, columns: int, style: Style, *, animation_step: Optional[int] = None
     ) -> list[str]:
+        if self.state is not StatusState.RUNNING:
+            return self.status.view(columns, style, animation_step=animation_step)
+        if animation_step is None:
+            animation_step = next(self._steps)
+        frames = style.status.running
+        marker = frames[animation_step % len(frames)].render()
         elapsed = max(0, monotonic() - self.started)
         bar = style.progress
-        prefix = self.label + " " + bar.open.render()
+        prefix = f"{marker} {self.label} {bar.open.render()}"
         suffix = bar.close.render() + " " + format_elapsed(elapsed)
         width = columns - cell_width(prefix) - cell_width(suffix)
-        if width < 8 or self.state is not StatusState.RUNNING:
+        if width < 8:
             return self.status.view(columns, style, animation_step=animation_step)
         return [prefix + track(width, elapsed, bar) + suffix]
 

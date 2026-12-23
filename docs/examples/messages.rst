@@ -60,10 +60,11 @@ elapsed time, so changing the refresh interval changes only the smoothness.
    :lineno-match:
    :pyobject: track
 
-The custom widget measures the label, delimiters and clock in terminal
-cells. Below eight remaining cells it delegates to :class:`Status`.
-On wider screens the block is the only activity indicator. The same
-status supplies the outcome and frozen clock when the call finishes.
+Narrow the terminal to 27 columns, then widen it to 28. With this label
+and the built-in styles, the extra column gives the track the eight cells
+it needs. The compact :class:`Status` and the wider layout both use the
+footer's animation step. Watch the spinner keep turning and `Clean up`
+stay in the same column.
 
 .. literalinclude:: ../../examples/bouncing.py
    :language: python
