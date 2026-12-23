@@ -28,8 +28,9 @@ test: setup
 	$(VENV_PYTHON) scripts/verify.py test
 
 # make demo EXAMPLE=subtotals STYLE=dark
+# make demo EXAMPLE=pending MARKER=2
 demo: setup
-	$(VENV_PYTHON) "examples/$(EXAMPLE).py" --style "$(STYLE)"
+	$(VENV_PYTHON) "examples/$(EXAMPLE).py" --style "$(STYLE)" $(if $(MARKER),--marker "$(MARKER)")
 
 docs: setup
 	$(VENV_PYTHON) -m ty check docs/conf.py

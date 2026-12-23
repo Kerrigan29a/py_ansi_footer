@@ -28,6 +28,7 @@ class SourceVerificationTests(TestCase):
             "unknown_total",
             "rate",
             "compact_tree",
+            "pending",
             "outcomes",
         ):
             self.assertIn(f"example {name}.py", checks)

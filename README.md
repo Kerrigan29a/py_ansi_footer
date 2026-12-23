@@ -89,6 +89,9 @@ Run the following examples separately to try specific behaviors.
   subtotal when a retry succeeds.
 - `python examples/compact_tree.py` shows how a tree fits a short terminal.
   Resize the window during the file check.
+- `python examples/pending.py` simulates a Lean installation. Pending steps
+  use `•` by default. Compare `--marker 1` (○), `--marker 2` (·) and
+  `--marker 3` (•). The ASCII style always uses a lowercase `o`.
 - `python examples/dynamic_pipeline.py` builds a backup tree one stage at a
   time. `auto_refresh` keeps it moving while a blocking scan prints a message.
 - `python examples/thread_pool.py` uses the pool's wait loop to render three

@@ -70,6 +70,36 @@ Calling :meth:`GroupAny.finish` while the fallback is running would raise
 `RuntimeError`. The widget has no knowledge of how to cancel real network
 operations.
 
+.. _examples/pending.py:
+
+Showing steps before they start
+-------------------------------
+
+Run `python examples/pending.py` to simulate a local Lean installation.
+Compare the default bullet (`--marker 3`) with an open circle
+(`--marker 1`) or a middle dot (`--marker 2`). The ASCII style uses `o`.
+
+Each :class:`Slot` starts with a static row. The pending marker copies
+the branch color. The group headings have no marker.
+
+.. literalinclude:: ../../examples/pending.py
+   :language: python
+   :caption: `python examples/pending.py` · :download:`Full script <../../examples/pending.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+   :end-at: queue(root, "Clean up")
+
+The active slot switches to :class:`Status` or :class:`Progress`.
+Starting the clock here excludes time spent waiting. On completion,
+another static row shows the result and duration in the same position.
+
+.. literalinclude:: ../../examples/pending.py
+   :language: python
+   :lineno-match:
+   :pyobject: demo
+   :start-at: with auto_refresh(footer):
+   :dedent:
+
 .. _examples/compact_tree.py:
 
 Fitting a tree into a short terminal
