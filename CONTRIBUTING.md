@@ -65,6 +65,7 @@ also uses the README as its project description.
 | What to change | Where to edit |
 | --- | --- |
 | User guide and quick start | [README.md](README.md) |
+| Release highlights and migration notes | [CHANGELOG.md](CHANGELOG.md) |
 | Design decisions and terminal behavior | [DESIGN.md](DESIGN.md) |
 | Development and releases | This file |
 | API contracts, parameters and errors | Python docstrings. Add new exports to the [API index](docs/api.rst). |
@@ -75,6 +76,13 @@ Label each walkthrough with the script's path (for example,
 Use Sphinx's `literalinclude` to show the code. Select a function with
 `:pyobject:` or a smaller step with `:start-at:` and `:end-at:`.
 This keeps excerpts in sync when lines move.
+
+Record user-visible changes under **Unreleased** in `CHANGELOG.md` using
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Group entries
+under Added, Changed, Deprecated, Removed, Fixed or Security. Omit empty
+categories. Explain breaking changes with a short migration example.
+When cutting a release, date its section as `YYYY-MM-DD`, update the
+comparison links and leave **Unreleased** ready for the next change.
 
 To preview the manual locally, run these commands from the repository root.
 
@@ -166,8 +174,9 @@ python -c "import ansi_footer; print(ansi_footer.__version__)"
 
 3. Inspect the files that will become public on PyPI. The wheel contains the
    library, type marker, license and metadata. The source archive also ships
-   the README, build configuration, examples and `.gitignore`. Keep internal
-   documentation out of the README because it is the public project description.
+   the README, changelog, build configuration, examples and `.gitignore`.
+   Keep internal documentation out of the README because it is the public
+   project description.
 
    ```console
    python -m zipfile -l dist/ansi_footer-X.Y.Z-py3-none-any.whl

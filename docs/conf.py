@@ -13,6 +13,8 @@ import ansi_footer
 project = "ansi-footer"
 extensions = ["sphinx.ext.autodoc", "sphinx.ext.autosectionlabel", "myst_parser"]
 autosectionlabel_prefix_document = True
+# Changelog categories repeat under each version.
+autosectionlabel_maxdepth = 2
 myst_heading_anchors = 3
 default_role = "code"
 nitpicky = True

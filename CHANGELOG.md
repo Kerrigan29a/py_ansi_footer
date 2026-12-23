@@ -1,0 +1,140 @@
+# Changelog
+
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+During the 0.x series, minor releases can include breaking changes.
+
+## [Unreleased]
+
+## [0.7.0rc1] - 2026-12-24
+
+This release candidate is available on GitHub only.
+
+### Changed
+
+- **Breaking change.** `Status`, `Progress` and group headings now wait in
+  `StatusState.PENDING` until you call `start()`. To start work immediately,
+  use `bar = footer.add(Progress(total=100)).start()`. Start each child
+  separately. Time in the queue and work completed before activation no
+  longer count toward speed or ETA.
+- Pending tasks show a stationary `•` in the tree branch color (`o` in
+  ASCII). The spinner and clock start together when work begins.
+
+### Added
+
+- Supply `eta_seconds` to `Progress.update()` or `Progress.advance()` to
+  estimate by size while counting files. The row and parallel groups use
+  the same estimate. Pass `None` while gathering samples or omit the
+  argument to resume automatic estimation.
+  [#18](https://github.com/Kerrigan29a/py_ansi_footer/issues/18)
+- `python examples` runs the full gallery and prints each script name.
+  The status and group examples now demonstrate pending tasks.
+
+### Fixed
+
+- The bouncing activity example keeps its spinner and label aligned when
+  the track appears or disappears during a resize.
+  [#17](https://github.com/Kerrigan29a/py_ansi_footer/issues/17)
+
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- Choose a footer layout based on the available width and height with
+  `Footer(layout=...)`. Custom widgets can use the public `Widget`
+  protocol and the `format_elapsed()` and `format_eta()` helpers.
+- Display byte counts and speeds in binary units with `scale_bytes=True`.
+  The rate selects its own unit independently of the transfer size.
+- Change a progress label and its count together with
+  `bar.update(count, label=...)`.
+- Show activity during a blocking call with the bouncing example.
+
+### Changed
+
+- Built-in styles label remaining time with `ETA`.
+
+### Fixed
+
+- Requested percentages stay visible on narrow rows, including in trees.
+
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- Use `auto_refresh()` during blocking calls to coordinate redraws with
+  ordinary terminal output on supported POSIX and Windows terminals.
+- Count work with `Progress(total=None)`, supply a total later with
+  `set_total()` and show speed with `show_rate=True`.
+- Track outcomes with `Subtotals` and move items between categories after
+  retries.
+
+### Changed
+
+- The minimum Python version dropped from 3.12 to 3.9.
+- Sibling progress bars align their tracks and retain their width when
+  an ETA disappears on completion. At a fixed terminal size, only changed
+  rows are repainted.
+
+### Removed
+
+- `Group.finish_as_all_success()` and `Group.finish_as_any_success()`.
+  Use `GroupAll` or `GroupAny` and call `finish()` to aggregate outcomes.
+
+## [0.4.0] - 2026-08-11
+
+### Added
+
+- Hide individual status markers with `show_marker=False`.
+
+### Changed
+
+- Spinners share the footer's animation step. Custom widget views now
+  accept the keyword argument `animation_step`.
+
+## [0.3.0] - 2026-08-04
+
+### Added
+
+- Replace a widget in place with `Slot`.
+- Check `Footer.supports_live_rendering` and catch `PresentationError`
+  when terminal output is optional.
+
+### Changed
+
+- `Segment` replaced `Span`. Layout uses terminal cells and preserves
+  grapheme boundaries when clipping text.
+
+### Fixed
+
+- Preserve ordinary output during terminal resizes and recover from
+  interrupted writes and failed title restoration.
+
+## [0.2.1] - 2026-07-10
+
+### Fixed
+
+- Pressing Ctrl+C during background detection restores terminal input
+  mode and raises `KeyboardInterrupt`.
+
+## [0.2.0] - 2026-07-09
+
+### Added
+
+- Choose the input and output streams for `has_dark_background()` so the
+  query can use the same terminal as the footer.
+
+## [0.1.0] - 2026-07-01
+
+### Added
+
+- First release with a live ANSI footer, text and status rows, progress
+  bars, nested task groups, terminal titles and Unicode and ASCII styles.
+
+[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.7.0rc1...HEAD
+[0.7.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.7.0rc1
+[0.6.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Kerrigan29a/py_ansi_footer/releases/tag/v0.1.0

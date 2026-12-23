@@ -20,7 +20,9 @@ redraws with your output, so your code doesn't need to share a lock with
 the footer.
 
 Requires Python 3.9 or newer. The footer stays silent when you redirect
-its stream to a file or pipe.
+its stream to a file or pipe. See the
+[changelog](https://github.com/Kerrigan29a/py_ansi_footer/blob/main/CHANGELOG.md)
+for release highlights and migration notes.
 
 ## Quick start
 
@@ -507,7 +509,7 @@ any draw in progress. The footer stays open. If a background operation
 fails, the error surfaces on exit. If the work also fails, its exception
 carries a note about the display error.
 
-### Sharing a terminal
+## Sharing a terminal
 
 `auto_refresh` leaves Python's streams and their methods in place. You can
 keep using `print()`, existing loggers, `os.write()` and child processes.
@@ -529,7 +531,7 @@ streams the timer runs, but the application must coordinate concurrent
 output. Use manual rendering for interactive prompts, programs that control
 the cursor or code that needs the original terminal device.
 
-### Sharing widgets
+## Sharing widgets
 
 Workers can update built-in widgets while another thread renders. Each
 widget reads its own state under a lock. A group selects slot occupants
