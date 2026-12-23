@@ -11,10 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("src", "tests", "examples", "scripts")
-EXAMPLES = (
-    ROOT / "examples" / "dynamic_pipeline.py",
-    ROOT / "examples" / "thread_pool.py",
-)
+EXAMPLES = ROOT / "examples"
 
 
 def main(stage: str = "all") -> int:
@@ -38,9 +35,9 @@ def main(stage: str = "all") -> int:
 
     with tempfile.TemporaryDirectory(prefix="ansi-footer-examples-") as tmp:
         cwd = Path(tmp)
-        for example in EXAMPLES:
+        for example in (EXAMPLES, *sorted(EXAMPLES.glob("[!_]*.py"))):
             if status := run_check(
-                f"example {example.name}",
+                "widget gallery" if example == EXAMPLES else f"example {example.name}",
                 [python, str(example), "--style", "ascii"],
                 cwd,
             ):

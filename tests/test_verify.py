@@ -10,6 +10,30 @@ from scripts import verify
 
 class SourceVerificationTests(TestCase):
     @patch("scripts.verify.run_check", return_value=0)
+    def test_gallery_and_standalone_examples_are_checked(self, run: Mock) -> None:
+        self.assertEqual(verify.main("test"), 0)
+        checks = [call.args[0] for call in run.call_args_list]
+        self.assertIn("widget gallery", checks)
+        for name in (
+            "text",
+            "status",
+            "progress",
+            "subtotals",
+            "slot",
+            "group",
+            "group_all",
+            "group_any",
+            "dynamic_pipeline",
+            "thread_pool",
+            "unknown_total",
+            "rate",
+            "compact_tree",
+            "outcomes",
+        ):
+            self.assertIn(f"example {name}.py", checks)
+        self.assertNotIn("example _demo.py", checks)
+
+    @patch("scripts.verify.run_check", return_value=0)
     def test_ci_stages_cover_the_local_checks_once(self, run: Mock) -> None:
         self.assertEqual(verify.main(), 0)
         local = [call.args[0] for call in run.call_args_list]
