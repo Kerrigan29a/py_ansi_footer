@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-"""Show live status and progress below ordinary terminal output.
+"""Add live progress bars and ETAs to Python scripts without changing a single print() call.
 
-Import the public API from `ansi_footer`. Add widgets to a `Footer`, update
-them as work proceeds and call `Footer.render()` between writes. Use
-`auto_refresh` when the work blocks for long periods. A redirected footer
-stays silent, so the same code works in a pipeline.
+Add widgets to a `Footer` and update them as work completes. On supported
+terminals, `auto_refresh` coordinates redraws with ordinary output so your
+code doesn't need to share a lock with the footer. For manual control,
+call `Footer.render()` between writes. A redirected footer stays silent.
 
     >>> from ansi_footer import ASCIIStyle, Progress
     >>> bar = Progress(total=10, show_elapsed=False, show_eta=False)

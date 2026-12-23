@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ansi-footer"
 dynamic = ["version"]
-description = "ANSI terminal status bars and progress widgets for Python"
+description = "Add live progress bars and ETAs to Python scripts without changing a single print() call."
 readme = "README.md"
 authors = [{ name = "Javier Escalada Gómez" }]
 keywords = ["ansi", "terminal", "progress", "footer"]

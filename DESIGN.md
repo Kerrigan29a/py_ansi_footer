@@ -1,8 +1,14 @@
 # How ansi-footer works
 
-The application decides when to run work and refresh the display. Widgets
-describe the work. [`Footer`](src/ansi_footer/footer.py) reserves rows at
-the bottom of the terminal so ordinary `print()` output can scroll above them.
+A function that prints a message should work unchanged when a caller adds
+a progress bar. [`Footer`](src/ansi_footer/footer.py) reserves rows at the
+bottom of the terminal so messages scroll above them. On supported terminals,
+[`auto_refresh`](src/ansi_footer/refresh.py) coordinates redraws with output
+without requiring the function to acquire a lock.
+
+The application reports completed work. The refresh timer only controls
+when the terminal shows it. A slow operation can take many frames without
+advancing the count.
 
 ## Where state changes
 

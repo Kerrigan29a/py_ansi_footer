@@ -1,5 +1,8 @@
 # ansi-footer
 
+Add live progress bars and ETAs to Python scripts without changing a single
+`print()` call.
+
 > **⚠️ WARNING!** This code may contain traces of banana.
 >
 > A team of minions wrote it under the strict supervision of their favorite
@@ -10,36 +13,50 @@
 > If *minion-assisted development* isn't your vibe, no hard feelings.
 > Take a banana for the road. 🍌
 
-`ansi-footer` is a Python 3.9+ library that keeps status lines and progress
-bars at the bottom of an interactive terminal. Ordinary `print()` output
-scrolls above them. Redirect the stream to a file or pipe and the footer
-stays silent.
+`ansi-footer` keeps progress bars and status lines at the bottom of your
+terminal while messages and logs scroll above them. On
+[supported terminals](#sharing-a-terminal), `auto_refresh` coordinates
+redraws with your output, so your code doesn't need to share a lock with
+the footer.
+
+Requires Python 3.9 or newer. The footer stays silent when you redirect
+its stream to a file or pipe.
 
 ## Quick start
 
 ```python
-import time
+from time import sleep
 
-from ansi_footer import Footer, Progress
+from ansi_footer import Footer, Progress, auto_refresh
 
+
+def process(name):
+    print(f"Processing {name}")
+    sleep(1)  # Simulate work.
+
+
+files = ["orders.csv", "items.csv", "returns.csv"]
 with Footer(clear_on_exit=False) as footer:
-    size = 100
-    progress = footer.add(Progress(label="Downloading", total=size))
-    for _ in range(size):
-        time.sleep(0.03)
-        progress.advance()
-        footer.render()
-    progress.finish_as_success()
+    bar = footer.add(Progress(label="Files", total=len(files)))
+    with auto_refresh(footer):
+        for name in files:
+            process(name)
+            bar.advance()
+    bar.finish_as_success()
 ```
 
-`add()` returns the widget you passed in. Update it directly and call
-`render()` whenever you want a new frame. The default `clear_on_exit=True`
-removes the live area on exit. With `False`, the footer also prints a final
-snapshot, including the success marker in this example. Closing the footer
-leaves widget states unchanged.
+The existing `process()` function can keep printing as usual. While it
+runs, `auto_refresh` updates the display. Only `bar.advance()` moves the
+count forward. After the first file, the ETA uses the average rate
+measured so far.
 
-If one step can take seconds, see [Threading and output](#threading-and-output)
-for examples with an existing thread pool and with a single blocking call.
+`add()` returns the widget you passed in. By default, closing the footer
+removes the live area and leaves widget states unchanged. Here,
+`clear_on_exit=False` keeps a final snapshot with the success marker.
+
+If your program already has a loop that wakes regularly, you can call
+`footer.render()` between writes. See [Threading and output](#threading-and-output)
+for examples with a thread pool and a blocking call.
 
 ## Try the widgets
 
