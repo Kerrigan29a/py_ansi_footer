@@ -3058,7 +3058,7 @@ class ProgressTests(TestCase):
 
         self.assertEqual(len(progress.view(12, ASCII_STYLE)[0]), 12)
 
-    def test_progress_preserves_left_to_right_narrow_layout_precedence(self) -> None:
+    def test_progress_keeps_whole_values_on_narrow_displays(self) -> None:
         progress = Progress(
             show_elapsed=False,
             show_eta=False,
@@ -3069,9 +3069,55 @@ class ProgressTests(TestCase):
         progress.update(50)
 
         self.assertEqual(progress.view(1, ASCII_STYLE), ["…"])
-        self.assertEqual(progress.view(12, ASCII_STYLE), ["[>]  50/100…"])
-        self.assertEqual(progress.view(16, ASCII_STYLE), ["[>]  50/100 byt…"])
-        self.assertEqual(progress.view(18, ASCII_STYLE), ["[>]  50/100 bytes…"])
+        self.assertEqual(progress.view(3, ASCII_STYLE), ["50%"])
+        self.assertEqual(progress.view(12, ASCII_STYLE), ["[##>--]  50%"])
+        self.assertEqual(progress.view(16, ASCII_STYLE), ["[>]  50/100  50%"])
+        self.assertEqual(progress.view(18, ASCII_STYLE), ["[#>-]  50/100  50%"])
+        self.assertEqual(progress.view(22, ASCII_STYLE), ["[>]  50/100 bytes  50%"])
+
+    def test_compact_percentage_distinguishes_progress_at_a_fixed_step(self) -> None:
+        bar = Progress(
+            label="Check lock",
+            total=18687,
+            unit="files",
+            show_percent=True,
+            show_elapsed=False,
+            show_eta=False,
+        )
+        for value, expected in (
+            (1, "| Check lock #.....   0%"),
+            (9000, "| Check lock ###...  48%"),
+            (18687, "| Check lock ###### 100%"),
+        ):
+            bar.update(value)
+            self.assertEqual(bar.view(24, ASCIIStyle(), animation_step=0), [expected])
+            self.assertIs(bar.state, StatusState.RUNNING)
+        bar.update(9000)
+        self.assertEqual(
+            bar.view(36, ASCIIStyle(), animation_step=0),
+            ["| Check lock ###...  9000/18687  48%"],
+        )
+        self.assertEqual(
+            bar.view(37, ASCIIStyle(), animation_step=0),
+            ["| Check lock #  9000/18687 files  48%"],
+        )
+
+    def test_compact_mixed_siblings_align_without_adding_percentages(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        group.add(
+            Progress(
+                label="Check",
+                total=18687,
+                current=9000,
+                unit="files",
+                show_percent=True,
+            )
+        )
+        group.add(Progress(label="Load", total=20, current=10))
+        self.assertEqual(
+            group.view(21, ASCIIStyle(), animation_step=0)[1:],
+            [". | Check ###..   48%", ". | Load  ###.. 10/20"],
+        )
 
     def test_progress_does_not_clip_a_fixed_wide_status_marker(self) -> None:
         style = Style(
@@ -3098,8 +3144,8 @@ class ProgressTests(TestCase):
         progress = Progress(
             show_elapsed=False,
             show_eta=False,
-            label=Segment("A", prefix="\033[31m"),
-            total=10,
+            label=Segment("ABC", prefix="\033[31m"),
+            total=100,
             unit=Segment("B", prefix="\033[0m"),
         )
 
@@ -3133,8 +3179,9 @@ class ProgressTests(TestCase):
 
         progress.update(0)
 
+        self.assertEqual(progress.view(10, DarkStyle()), ["0/1000000"])
         self.assertEqual(
-            progress.view(10, DarkStyle()),
+            progress.view(2, DarkStyle()),
             ["\033[38;5;239m─\033[0m\033[38;5;239m…\033[0m"],
         )
 

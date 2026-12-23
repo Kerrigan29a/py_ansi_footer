@@ -6,14 +6,8 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from ansi_footer.segment import cell_width, clip_text, fit_text
+from ansi_footer.segment import cell_width, fit_text
 from ansi_footer.style import ProgressStyle, Style
-
-
-@dataclass(frozen=True)
-class _Region:
-    text: str
-    flexible: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,38 +47,6 @@ def _progress_bar(current: int, total: int, width: int, style: ProgressStyle) ->
     )
 
 
-def _fit_regions(
-    regions: list[_Region],
-    columns: int,
-    *,
-    style: Style,
-) -> str:
-    full_text = "".join(region.text for region in regions)
-    if cell_width(full_text) <= columns:
-        return full_text.rstrip(" ")
-
-    ellipsis = style.ellipsis.render()
-    ellipsis_columns = cell_width(ellipsis)
-    if ellipsis_columns >= columns:
-        return clip_text(ellipsis, columns)
-
-    fitted = ""
-    target_columns = columns - ellipsis_columns
-    for region in regions:
-        candidate = f"{fitted}{region.text}"
-        if cell_width(candidate) <= target_columns:
-            fitted = candidate
-            continue
-
-        if region.flexible:
-            fitted = clip_text(candidate, target_columns)
-        break
-    candidate = f"{fitted}{ellipsis}"
-    if cell_width(candidate) <= columns:
-        return candidate
-    return ellipsis
-
-
 def _pad(text: str, width: int) -> str:
     return text + " " * (width - cell_width(text))
 
@@ -122,10 +84,10 @@ class _BarLayout:
         self.style = style
         self.opening = style.progress.open.render()
         self.closing = style.progress.close.render()
+        marker = max(cell_width(row.marker) for row in bars)
         self.label = max(cell_width(row.marker + row.label) for row in bars)
         if len(bars) > 1:
             # One long label must not push every sibling's bar off screen.
-            marker = max(cell_width(row.marker) for row in bars)
             self.label = min(self.label, max(marker + 1, columns // 2))
         self.digits = max(len(str(row.total)) for row in bars)
         self.unit = max(cell_width(row.unit) for row in bars)
@@ -134,51 +96,82 @@ class _BarLayout:
         self.elapsed = max(len(row.elapsed) for row in bars)
         self.eta = max(row.eta_width for row in bars)
 
-        fixed = (
-            self.label
-            + cell_width(self.opening)
-            + cell_width(self.closing)
-            + 2 * self.digits
-            + len(" /")
-            + self.unit
-            + self.percent
-        )
+        available = columns - cell_width(self.opening + self.closing)
+        self.numbers = 2 * self.digits + len(" /") + self.unit + self.percent
         # Keep one bar cell. Drop rate first, then ETA, then elapsed time.
-        room = max(1, columns - fixed)
+        room = available - self.label - self.numbers
         if self.rate + self.eta + self.elapsed >= room:
             self.rate = 0
         if self.eta + self.elapsed >= room:
             self.eta = 0
         if self.elapsed >= room:
             self.elapsed = 0
+        if self.label + self.numbers >= available:
+            self.numbers -= self.unit
+            self.unit = 0
+
+        # A requested percentage can stand in for the ratio. Siblings
+        # without percentages keep their own counts in the same column.
+        self.compact = self.percent > 0 and self.label + self.numbers >= available
+        if self.compact:
+            self.numbers = max(
+                len(row.percent) or (2 * len(str(row.total)) + len(" /"))
+                for row in bars
+            )
+        self.label = min(self.label, available - self.numbers - 1)
+        if self.label <= marker:
+            self.label = 0
+
+        room = available - self.label - self.numbers
         self.bar = room - self.rate - self.eta - self.elapsed
+
+    def _minimal(self, row: ProgressRow) -> str:
+        """Fit one complete value when there is no room for a shared bar."""
+        assert row.total is not None
+        value = row.percent.strip() or f"{row.current}/{row.total}"
+        if len(value) <= self.columns:
+            return value
+        if row.label and cell_width(row.marker) < self.columns:
+            return fit_text(
+                row.marker + row.label.rstrip(" "),
+                self.columns,
+                ellipsis=self.style.ellipsis,
+            )
+        width = self.columns - cell_width(self.opening + self.closing) - 1
+        if row.marker or width < 1:
+            return self.style.ellipsis.render()
+        track = _progress_bar(row.current, row.total, width, self.style.progress)
+        return self.opening + track + self.closing + self.style.ellipsis.render()
 
     def render(self, row: ProgressRow) -> str:
         """Place one measured row, keeping the count and timers atomic."""
         assert row.total is not None
-        available = self.label - cell_width(row.marker)
-        label = row.label
-        if cell_width(label) > available:
-            label = fit_text(label, available - 1, ellipsis=self.style.ellipsis) + " "
-        regions = [
-            _Region(row.marker),
-            _Region(_pad(label, available), flexible=True),
-            _Region(self.opening),
-            _Region(
-                _progress_bar(row.current, row.total, self.bar, self.style.progress)
-            ),
-            _Region(self.closing),
-            _Region(f" {row.current:>{self.digits}}/{row.total:<{self.digits}}"),
-            _Region(_pad(row.unit, self.unit), flexible=True),
-            _Region(row.percent.rjust(self.percent)),
-        ]
+        if self.bar < 1:
+            return self._minimal(row)
+
+        label = ""
+        if self.label:
+            room = self.label - cell_width(row.marker)
+            label = row.marker + fit_text(
+                row.label.rstrip(" "), room - 1, ellipsis=self.style.ellipsis
+            )
+        track = _progress_bar(row.current, row.total, self.bar, self.style.progress)
+        line = _pad(label, self.label) + self.opening + track + self.closing
+        if self.compact:
+            value = row.percent or f" {row.current}/{row.total}"
+            return line + value.rjust(self.numbers)
+
+        line += f" {row.current:>{self.digits}}/{row.total:<{self.digits}}"
+        if self.unit:
+            line += _pad(row.unit, self.unit)
+        line += row.percent.rjust(self.percent)
         if self.rate:
-            regions.append(_Region(_pad(row.rate, self.rate)))
+            line += _pad(row.rate, self.rate)
         if self.elapsed:
-            regions.append(_Region(row.elapsed.rjust(self.elapsed)))
+            line += row.elapsed.rjust(self.elapsed)
         if self.eta and row.eta:
-            regions.append(_Region(" " * (self.eta - row.eta_width) + row.eta))
-        return _fit_regions(regions, self.columns, style=self.style)
+            line += " " * (self.eta - row.eta_width) + row.eta
+        return line.rstrip(" ")
 
 
 def progress_lines(rows: list[ProgressRow], columns: int, style: Style) -> list[str]:

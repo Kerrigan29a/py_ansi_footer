@@ -183,8 +183,10 @@ and timers share columns too. Each nested group lays out its own bars.
 ```
 
 Set `show_percent=True` to include a percentage. It reaches 100% only at
-the total. On narrow terminals the label and unit can be shortened.
-The ratio, percentage and time values appear in full or are omitted.
+the total. On narrow terminals the percentage can replace the ratio.
+Without a percentage, the label shortens to keep the count visible.
+Numbers, units and times appear in full or are omitted. Widening the
+terminal restores the missing fields.
 
 Elapsed time starts at construction. When resuming a transfer, pass the
 amount already complete as `current`. For example, a bar that starts at 40

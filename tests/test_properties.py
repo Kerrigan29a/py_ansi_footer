@@ -10,13 +10,47 @@ from unittest.mock import patch
 
 from wcwidth import strip_sequences
 
-from ansi_footer import ASCIIStyle, DEFAULT_STYLE, DarkStyle, Group, Progress, Subtotals
+from ansi_footer import (
+    ASCIIStyle,
+    DEFAULT_STYLE,
+    DarkStyle,
+    Group,
+    LightStyle,
+    Progress,
+    Subtotals,
+)
 from ansi_footer._frame import fit_footer, plan_update, recovery_commands
 from ansi_footer.segment import cell_width
 from ansi_footer.widgets._bars import bar_cells
 
 
 class LayoutProperties(TestCase):
+    def test_requested_percentages_survive_resize_and_tree_prefixes(self) -> None:
+        group = Group("Check", show_elapsed=False)
+        bar = group.add(
+            Progress(
+                label="Check lock",
+                unit="files",
+                total=18687,
+                show_percent=True,
+                show_eta=False,
+                show_elapsed=False,
+            )
+        )
+        for style in (ASCIIStyle(), DEFAULT_STYLE, DarkStyle(), LightStyle()):
+            for count, percent in ((1, "0%"), (9000, "48%"), (18687, "100%")):
+                bar.update(count)
+                for width in (*range(len(percent), 38), *range(36, 23, -1)):
+                    line = bar.view(width, style, animation_step=0)[0]
+                    child = group.view(width + 2, style, animation_step=0)[1]
+                    self.assertLessEqual(cell_width(line), width)
+                    self.assertLessEqual(cell_width(child), width + 2)
+                    self.assertTrue(child.endswith(line))
+                    plain = strip_sequences(line)
+                    self.assertTrue(plain.endswith(percent), (width, plain))
+                    self.assertEqual("files" in plain, width >= 37)
+                    self.assertEqual(f"{count}/18687" in plain, width >= 31)
+
     def test_partial_cells_round_up_without_growing_the_bar(self) -> None:
         for total in (1, 3, 10, 101, 10**80):
             for current in {0, 1, total // 3, total - 1, total}:

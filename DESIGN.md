@@ -134,7 +134,10 @@ for at least the widest marker and its separator. The ETA comes last,
 after elapsed time.
 Finishing removes the estimate from the output while keeping its width
 in the calculation. A narrow display drops the optional rate first, then
-the ETA and finally elapsed time.
+the ETA, elapsed time and the unit. When both counts and percentages
+would crowd out the bar, one shared column holds a percentage for rows
+that request it and a ratio for the others. Labels fit the remaining space.
+On the smallest screens a complete value can occupy the entire row.
 The next frame measures the current widgets again, so a resize or slot
 replacement needs no cached widths.
 
