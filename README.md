@@ -461,8 +461,10 @@ To participate in an aggregate group, expose a `state` property returning a
 non-negative real number or `None`. Booleans and non-real values raise
 `TypeError`. Negative or non-finite estimates raise `ValueError`. Keep both
 observations free of side effects. Group completion reads only states.
-During that transition, re-entering the group raises `RuntimeError` except
-when reading its state.
+During `finish()`, a child can read its parent's state. Re-entering other
+operations on that group from the same thread raises `RuntimeError`.
+Other threads can render and read estimates while the outcome is being
+decided, but attempts to change the group or finish it again are rejected.
 
 For a custom bar label or ETA, use
 `bar.update(count, label=name, eta_seconds=seconds)`. Overriding `Progress.view()`

@@ -3,11 +3,10 @@
 
 """Tree layout, explicit task outcomes and aggregate outcomes."""
 
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
-from threading import RLock
+from threading import RLock, get_ident
 from typing import Optional, TypeVar
 
 from ansi_footer._validation import validate_eta_seconds
@@ -58,7 +57,7 @@ class _GroupBase:
         )
         self._widgets: list[Widget] = []
         self._lock = RLock()
-        self._finishing = False
+        self._finishing_thread: Optional[int] = None
 
     @property
     def state(self) -> StatusState:
@@ -109,7 +108,7 @@ class _GroupBase:
         self, style: Style, animation_step: Optional[int]
     ) -> tuple[_StatusRow, list[Widget]]:
         with self._lock:
-            self._require_not_finishing()
+            self._require_not_finishing(read_only=True)
             heading = self._status._row(style, animation_step)
             widgets = self._widgets.copy()
         return heading, snapshot_children(widgets)
@@ -123,19 +122,12 @@ class _GroupBase:
         if self._status.state not in UNFINISHED:
             raise RuntimeError("finished widgets cannot be changed")
 
-    def _require_not_finishing(self) -> None:
-        if self._finishing:
+    def _require_not_finishing(self, *, read_only: bool = False) -> None:
+        # A renderer may observe an ongoing finish. A child state getter
+        # must not recursively trigger another observation on its own thread.
+        owner = self._finishing_thread
+        if owner is not None and (not read_only or owner == get_ident()):
             raise RuntimeError("group finish is in progress")
-
-    @contextmanager
-    def _finish_transition(self) -> Generator[None, None, None]:
-        with self._lock:
-            self._require_open()
-            self._finishing = True
-            try:
-                yield
-            finally:
-                self._finishing = False
 
 
 class Group(_GroupBase):
@@ -148,17 +140,17 @@ class Group(_GroupBase):
 
     def finish_as_success(self) -> None:
         """Mark the group successful, leaving all children unchanged."""
-        with self._finish_transition():
+        with self._lock:
             self._status.finish_as_success()
 
     def finish_as_failure(self) -> None:
         """Mark the group failed without stopping the child tasks."""
-        with self._finish_transition():
+        with self._lock:
             self._status.finish_as_failure()
 
     def finish_as_interrupted(self) -> None:
         """Mark the group interrupted without propagating cancellation."""
-        with self._finish_transition():
+        with self._lock:
             self._status.finish_as_interrupted()
 
 
@@ -189,10 +181,17 @@ class _AggregateGroup(_GroupBase):
         child participates, a participant is pending or running, or the
         group is closed.
         """
-        with self._finish_transition():
-            children = _stateful_children(snapshot_children(self._widgets))
+        with self._lock:
+            self._require_open()
+            widgets = self._widgets.copy()
+            self._finishing_thread = get_ident()
+        try:
+            children = _stateful_children(snapshot_children(widgets))
             states = [state for _, state in children]
             self._status._finish(_outcome(states, require_all=self._require_all))
+        finally:
+            with self._lock:
+                self._finishing_thread = None
 
     def eta_seconds(self) -> Optional[float]:
         """Return a parallel estimate in seconds or `None` if unavailable.
@@ -203,7 +202,7 @@ class _AggregateGroup(_GroupBase):
         Custom estimates must be finite, non-negative real numbers or `None`.
         """
         with self._lock:
-            self._require_not_finishing()
+            self._require_not_finishing(read_only=True)
             if (
                 self._eta_mode is GroupEtaMode.NONE
                 or self._status.state is not StatusState.RUNNING

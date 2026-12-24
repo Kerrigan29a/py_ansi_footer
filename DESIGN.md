@@ -242,6 +242,12 @@ twice samples it twice. Separate tasks can advance between samples, and
 custom views and ETA providers still control their own observations.
 A direct `eta_seconds()` call reads current values without rendering rows.
 
+An aggregate claims the right to finish under its lock, then releases the
+lock before reading any child states. Concurrent mutations and recursive
+observations from a child getter are rejected. A separate refresh thread
+can keep reading the group. The claim is released even when an observation
+fails, so the caller can correct the problem and retry.
+
 ## Task states and timing
 
 `Status`, `Progress` and group headings begin in `PENDING`. A view can

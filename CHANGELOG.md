@@ -33,6 +33,8 @@ During the 0.x series, minor releases can include breaking changes.
 - Nested group headings and rows now use the same slot occupants and
   progress estimates during a redraw. Child ETA providers run outside
   parent locks and are called once per occurrence.
+- A group remains readable from another thread while `finish()` consults
+  child states. Concurrent changes to the group are rejected.
 
 ## [0.7.0rc1] - 2026-12-24
 

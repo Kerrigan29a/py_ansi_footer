@@ -79,6 +79,44 @@ class LabelTests(TestCase):
 
 
 class ObservationTests(TestCase):
+    def test_finish_leaves_reads_available_but_excludes_competing_changes(self) -> None:
+        group = GroupAll("Before", show_elapsed=False).start()
+        entered = Event()
+        release = Event()
+
+        class Child:
+            @property
+            def state(self) -> StatusState:
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("child observation stalled")
+                return StatusState.SUCCESS
+
+            def view(
+                self, columns: int, style: Style, *, animation_step: int | None = None
+            ) -> list[str]:
+                return ["Child"]
+
+        group.add(Child())
+        with ThreadPoolExecutor(2) as pool:
+            finish = pool.submit(group.finish)
+            try:
+                self.assertTrue(entered.wait(2))
+                rows = pool.submit(group.view, 50, DEFAULT_STYLE).result(2)
+                self.assertIn("Before", rows[0])
+                self.assertIsNone(pool.submit(group.eta_seconds).result(2))
+                with self.assertRaises(RuntimeError):
+                    group.add(Status("Late"))
+                with self.assertRaises(RuntimeError):
+                    group.update("Late")
+                with self.assertRaises(RuntimeError):
+                    group.finish()
+            finally:
+                release.set()
+            finish.result()
+        self.assertIs(group.state, StatusState.SUCCESS)
+        self.assertEqual(len(group.view(50, DEFAULT_STYLE)), 2)
+
     def test_child_observations_can_wait_for_a_parent_update(self) -> None:
         group = GroupAll("Before", eta_mode=GroupEtaMode.PARALLEL).start()
 
