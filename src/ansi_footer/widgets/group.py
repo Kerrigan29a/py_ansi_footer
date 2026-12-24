@@ -26,8 +26,10 @@ class GroupEtaMode(Enum):
 
     #: Hide the group estimate and report no remaining time to a parent.
     NONE = auto()
-    #: Assume current tasks run concurrently and combine their known estimates.
+    #: Predict the end of parallel work using the longest known duration.
     PARALLEL = auto()
+    #: Predict the next completion using the shortest known duration.
+    NEXT_COMPLETION = auto()
 
 
 class _GroupBase:
@@ -237,7 +239,7 @@ class _AggregateGroup(_GroupBase):
             for widget, state in children
             if state is StatusState.RUNNING and (eta := _eta_for(widget)) is not None
         )
-        estimate = max if self._require_all else min
+        estimate = min if self._eta_mode is GroupEtaMode.NEXT_COMPLETION else max
         return estimate(values, default=None)
 
 
@@ -257,8 +259,9 @@ class GroupAny(_AggregateGroup):
 
     A first success does not stop the remaining work. Wait for every
     participant to finish or explicitly interrupt the alternatives before
-    calling `finish()`. Parallel mode shows the shortest known remaining
-    duration. The display flags apply only to the heading.
+    calling `finish()`. Parallel mode shows the longest known duration.
+    For a race, `GroupEtaMode.NEXT_COMPLETION` shows the shortest one.
+    The display flags apply only to the heading.
 
         >>> from ansi_footer import GroupAny, Status, StatusState
         >>> mirrors = GroupAny("Download").start()

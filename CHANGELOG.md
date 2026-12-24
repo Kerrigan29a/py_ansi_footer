@@ -11,6 +11,9 @@ During the 0.x series, minor releases can include breaking changes.
   `with window_title(text) as set_title:`. Call `set_title(new_text)`
   inside the block, with or without a footer. Supply `restore="Shell"`
   to choose an exit title on terminals without a title stack.
+- **Breaking change.** `GroupEtaMode.PARALLEL` now predicts the last
+  known completion for both aggregate groups. For the former `GroupAny`
+  behavior, pass `eta_mode=GroupEtaMode.NEXT_COMPLETION` to either group.
 
 ### Added
 

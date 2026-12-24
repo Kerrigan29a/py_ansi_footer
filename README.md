@@ -411,13 +411,19 @@ Replacing a slot after a group finishes leaves its outcome unchanged.
 
 ### Parallel estimates
 
-Both aggregate groups default to `GroupEtaMode.NONE`. For parallel work,
-pass `eta_mode=GroupEtaMode.PARALLEL` as in `examples/thread_pool.py`.
-A running `GroupAll` takes the longest known remaining time among running
-participants. `GroupAny` takes the shortest. If none of the running
-participants has an estimate, the group ETA is unknown. Once all participants
-finish, it is zero until the group closes. Pending and closed groups
-return `None`.
+Choose what to predict independently of the success rule. Both `GroupAll`
+and `GroupAny` accept the same `eta_mode`.
+
+| Mode | Prediction for two running children with 2 s and 100 s left |
+| --- | --- |
+| `GroupEtaMode.NONE` (default) | No estimate. Useful for sequential stages. |
+| `GroupEtaMode.PARALLEL` | 100 s until the last known task finishes, as in `examples/thread_pool.py`. |
+| `GroupEtaMode.NEXT_COMPLETION` | 2 s until the next known completion, whether it succeeds or fails. |
+
+Only running participants with a known estimate contribute. If none has
+an estimate, the group ETA is unknown. With estimates enabled it becomes
+zero when all participants finish. Pending and closed groups return `None`.
+Neither mode stops other jobs or changes when you can call `finish()`.
 
 ## Custom widgets
 

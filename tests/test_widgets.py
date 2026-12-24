@@ -2236,7 +2236,7 @@ class GroupTests(TestCase):
         slow = inner.add(EtaSpyWidget(["Slow"], 10))
         other = outer.add(EtaSpyWidget(["Other"], 3))
 
-        self.assertEqual(outer.eta_seconds(), 6)
+        self.assertEqual(outer.eta_seconds(), 10)
         fast.set_state(StatusState.SUCCESS)
         slow.set_state(StatusState.INTERRUPTED)
         inner.finish()
@@ -2288,9 +2288,9 @@ class GroupTests(TestCase):
         self.assertIs(group.state, StatusState.FAILURE)
         self.assertEqual(group.view(80, DEFAULT_STYLE)[0], f"{FAILURE_MARKER} Tasks")
 
-    def test_group_any_eta_uses_fastest_known_child(self) -> None:
+    def test_next_completion_uses_fastest_known_child(self) -> None:
         group = GroupAny(
-            "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
+            "Tasks", eta_mode=GroupEtaMode.NEXT_COMPLETION, show_elapsed=False
         ).start()
         group.add(EtaSpyWidget(["Slow"], 10))
         group.add(EtaSpyWidget(["Fast"], 4))

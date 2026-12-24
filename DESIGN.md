@@ -303,11 +303,11 @@ the total therefore leaves the state unchanged. Recording the
 the count and ends the remaining-time estimate. A task cancelled or
 resolved before it starts can record an outcome without a duration.
 
-| Group | Who determines the result | Parallel ETA when enabled |
-| --- | --- | --- |
-| `Group` | The application chooses the outcome. | None |
-| `GroupAll` | Every participant must succeed. | Longest known remaining time |
-| `GroupAny` | At least one participant must succeed. | Shortest known remaining time |
+| Group | Who determines the result |
+| --- | --- |
+| `Group` | The application chooses the outcome. |
+| `GroupAll` | Every participant must succeed. |
+| `GroupAny` | At least one participant must succeed. |
 
 Aggregate groups resolve membership again at `finish()`. A child participates
 if its `state` is a `StatusState`, even when it draws no rows. Both groups
@@ -316,10 +316,12 @@ or running. Even after one success in `GroupAny`, the application decides whethe
 cancel the other jobs. If the success rule fails, failure takes precedence
 over interruption.
 
-Only the application knows which tasks run in parallel. With
-`GroupEtaMode.PARALLEL`, running children with known estimates contribute
-to the ETA. Once all participants finish, the estimate is zero until the
-group closes. Closing depends only on states.
+The application selects a prediction independently of the outcome.
+For either aggregate, `GroupEtaMode.PARALLEL` takes the longest known
+duration among running children. `GroupEtaMode.NEXT_COMPLETION` takes
+the shortest. A fast child can fail, so the latter predicts a completion
+without promising success. Once all participants finish, an enabled
+estimate is zero until the group closes. Closing depends only on states.
 
 The [backup example](examples/dynamic_pipeline.py) adds each stage to a
 `GroupAll` as it starts. Keeping the completed stages in the tree lets

@@ -44,17 +44,39 @@ class ProgressEtaTests(TestCase):
             self.assertTrue(bar.view(100, STYLE)[0].endswith("(ETA 00:00:30)"))
 
     def test_hidden_estimates_still_participate_in_parallel_groups(self) -> None:
-        for cls, expected in ((GroupAll, 42.2), (GroupAny, 10)):
+        for cls in (GroupAll, GroupAny):
             group = cls("Files", eta_mode=GroupEtaMode.PARALLEL).start()
             first = group.add(Progress(total=10, show_eta=False)).start()
             second = group.add(Progress(total=10)).start()
             first.advance(eta_seconds=42.2)
             second.advance(eta_seconds=10)
             self.assertNotIn("ETA", first.view(70, STYLE)[0])
-            self.assertEqual(group.eta_seconds(), expected)
+            self.assertEqual(group.eta_seconds(), 42.2)
             second.advance(eta_seconds=None)
             self.assertEqual(group.eta_seconds(), 42.2)
             self.assertTrue(group.view(70, STYLE)[0].endswith("(ETA 00:00:43)"))
+
+    def test_forecast_does_not_depend_on_the_success_rule(self) -> None:
+        for cls in (GroupAll, GroupAny):
+            for mode, expected in (
+                (GroupEtaMode.PARALLEL, 100),
+                (GroupEtaMode.NEXT_COMPLETION, 2),
+            ):
+                with self.subTest(group=cls.__name__, mode=mode):
+                    group = cls("Mirrors", eta_mode=mode).start()
+                    fast = group.add(Progress(total=10)).start()
+                    slow = group.add(Progress(total=10)).start()
+                    fast.advance(eta_seconds=2)
+                    slow.advance(eta_seconds=100)
+                    self.assertEqual(group.eta_seconds(), expected)
+                    fast.finish_as_success()
+                    self.assertEqual(group.eta_seconds(), 100)
+                    with self.assertRaises(RuntimeError):
+                        group.finish()
+                    slow.finish_as_failure()
+                    self.assertEqual(group.eta_seconds(), 0)
+                    group.finish()
+                    self.assertIsNone(group.eta_seconds())
 
     def test_advance_resumes_automatic_estimation_and_respects_task_state(self) -> None:
         with patch(CLOCK, return_value=0) as clock:
