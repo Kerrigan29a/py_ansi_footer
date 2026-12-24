@@ -5,7 +5,7 @@
 
 from typing import Optional
 
-from ansi_footer.segment import cell_width, content_segment, fit_line
+from ansi_footer.segment import Segment, cell_width, content_segment, fit_line
 from ansi_footer.style import Style
 from ansi_footer.widgets._state import StatefulWidget, StatusState
 
@@ -32,10 +32,10 @@ class Status(StatefulWidget):
 
     def update(self, text: object, /) -> None:
         """Replace the message. A finished task raises `RuntimeError`."""
+        self._replace_content(self._prepare_content(text))
+
+    def _replace_content(self, content: Segment) -> None:
         with self._lock:
-            self._require_open()
-            # A user-defined __str__ can finish this widget reentrantly.
-            content = content_segment(text)
             self._require_open()
             self._content = content
 

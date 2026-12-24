@@ -26,6 +26,11 @@ During the 0.x series, minor releases can include breaking changes.
   count and byte size while the bar reports files per second.
   [#19](https://github.com/Kerrigan29a/py_ansi_footer/issues/19)
 
+### Fixed
+
+- Slow message conversions no longer block rendering a text row, status
+  or group heading. A task that finishes during conversion keeps its text.
+
 ## [0.7.0rc1] - 2026-12-24
 
 This release candidate is available on GitHub only.

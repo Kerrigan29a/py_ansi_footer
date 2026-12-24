@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: Javier Escalada Gómez
+# SPDX-License-Identifier: BSD-3-Clause-Clear
+
+"""Check widget updates and observations that invoke application code."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest import TestCase
+
+from ansi_footer import DEFAULT_STYLE, Group, GroupAll, Progress, Status, Text
+
+
+class LabelTests(TestCase):
+    def test_slow_conversion_leaves_the_previous_message_readable(self) -> None:
+        entered = Event()
+        release = Event()
+
+        class Label:
+            def __str__(self) -> str:
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("label conversion stalled")
+                return "New"
+
+        for item in (Text("Old"), Status("Old"), Group("Old"), GroupAll("Old")):
+            with (
+                self.subTest(widget=type(item).__name__),
+                ThreadPoolExecutor(2) as pool,
+            ):
+                entered.clear()
+                release.clear()
+                update = pool.submit(item.update, Label())
+                try:
+                    self.assertTrue(entered.wait(3))
+                    view = pool.submit(item.view, 60, DEFAULT_STYLE)
+                    self.assertIn("Old", view.result(2)[0])
+                finally:
+                    release.set()
+                update.result()
+                self.assertIn("New", item.view(60, DEFAULT_STYLE)[0])
+
+    def test_finished_tasks_skip_custom_conversions(self) -> None:
+        class Unused:
+            def __str__(self) -> str:
+                raise AssertionError("converted a label for a closed task")
+
+        for item in (Status(), Group()):
+            item.finish_as_success()
+            with self.assertRaises(RuntimeError):
+                item.update(Unused())
+        bar = Progress(total=10)
+        bar.finish_as_failure()
+        with self.assertRaises(RuntimeError):
+            bar.update(1, label=Unused())
+
+    def test_group_can_finish_during_label_conversion(self) -> None:
+        group = Group("Original")
+
+        class Label:
+            def __str__(self) -> str:
+                group.finish_as_success()
+                return "Changed"
+
+        with self.assertRaises(RuntimeError):
+            group.update(Label())
+        self.assertIn("Original", group.view(60, DEFAULT_STYLE)[0])

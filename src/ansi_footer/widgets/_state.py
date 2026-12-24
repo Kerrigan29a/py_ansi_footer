@@ -7,7 +7,7 @@ from enum import Enum, auto
 from threading import RLock
 from typing import Optional, TypeVar
 
-from ansi_footer.segment import Segment
+from ansi_footer.segment import Segment, content_segment
 from ansi_footer.style import Style
 from ansi_footer.widgets._elapsed import ElapsedTimer
 
@@ -84,6 +84,14 @@ class StatefulWidget:
     def _require_open(self) -> None:
         if self._state not in UNFINISHED:
             raise RuntimeError("finished widgets cannot be changed")
+
+    def _prepare_content(self, value: object) -> Segment:
+        """Skip user conversions on closed tasks. Recheck at commit time."""
+        if type(value) is not str and type(value) is not Segment:
+            with self._lock:
+                self._require_open()
+        # A custom __str__ can block or even finish the task.
+        return content_segment(value)
 
     def _finish(self, state: StatusState) -> None:
         with self._lock:

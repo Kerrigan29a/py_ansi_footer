@@ -215,12 +215,7 @@ class Progress(StatefulWidget):
             42.0
         """
         eta = _validate_eta(eta_seconds)
-        replacement = None
-        if label is not None:
-            with self._lock:
-                self._require_open()
-            # A user-defined __str__ can block or even finish the task.
-            replacement = content_segment(label)
+        replacement = self._prepare_content(label) if label is not None else None
         with self._lock:
             self._require_open()
             self._set_current(_validate_current(current, self._total), eta)

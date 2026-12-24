@@ -223,6 +223,11 @@ Coordination with other writers is independent of synchronized output.
 
 ## Group membership and concurrency
 
+Text and label updates convert application objects before taking the lock
+that publishes the change. A slow `__str__` leaves the previous content
+readable. Stateful widgets check that the task is still open when they
+commit, so a concurrent finish cannot receive a late label.
+
 A [group](src/ansi_footer/widgets/group.py) selects its children once per
 view. Each [`Slot`](src/ansi_footer/widgets/slot.py) contributes its current
 occupant, if any. The group uses that selection for both the header estimate
@@ -362,6 +367,7 @@ start, so rendering itself never consumes keystrokes.
 
 - [Layout properties](tests/test_properties.py) cover cell budgets, rounding, result counts and changed rows across many inputs.
 - [Widget tests](tests/test_widgets.py) exercise layout, outcomes and concurrent updates.
+- [Concurrency tests](tests/test_widget_concurrency.py) exercise application callbacks during updates and rendering.
 - [Pending tasks](tests/test_pending.py) check marker colors, activation and queue time.
 - [Progress estimates](tests/test_progress_eta.py) cover supplied durations, unknown estimates and parallel groups.
 - [Activity bar tests](tests/test_bouncing.py) check label alignment across resizes, block motion and final outcomes.

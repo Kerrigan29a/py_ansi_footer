@@ -32,8 +32,9 @@ class Text:
 
     def update(self, text: object, /) -> None:
         """Replace the message while keeping the original start time."""
+        content = content_segment(text)
         with self._lock:
-            self._content = content_segment(text)
+            self._content = content
 
     def view(
         self,

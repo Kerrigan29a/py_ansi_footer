@@ -82,9 +82,10 @@ class _GroupBase:
 
     def update(self, text: object, /) -> None:
         """Change the heading of a pending or running group, keeping its children."""
+        content = self._status._prepare_content(text)
         with self._lock:
             self._require_not_finishing()
-            self._status.update(text)
+            self._status._replace_content(content)
 
     def view(
         self,
