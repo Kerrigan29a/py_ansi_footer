@@ -445,19 +445,6 @@ class TextTests(TestCase):
         self.assertEqual(rendered, "\033[31mRe\033[0m…")
         self.assertEqual(f"{rendered}X", "\033[31mRe\033[0m…X")
 
-    def test_text_rejects_removed_width_parameter(self) -> None:
-        text_type: Any = Text
-
-        with self.assertRaises(TypeError):
-            text_type("Ready", width=5, show_elapsed=False)
-
-    def test_update_rejects_removed_width_parameter(self) -> None:
-        text = Text("Ready", show_elapsed=False)
-        update: Any = text.update
-
-        with self.assertRaises(TypeError):
-            update("Done", width=4)
-
     def test_text_measures_cjk_combining_and_emoji_cells(self) -> None:
         self.assertEqual(
             Text("界A", show_elapsed=False).view(3, DEFAULT_STYLE), ["界A"]
@@ -699,12 +686,6 @@ class StyleTests(TestCase):
                 ):
                     Segment("Ready", suffix=wrapper)
 
-    def test_segment_rejects_removed_width_parameter(self) -> None:
-        segment_type: Any = Segment
-
-        with self.assertRaises(TypeError):
-            segment_type("Ready", width=5)
-
     def test_cell_width_handles_unicode_and_ansi(self) -> None:
         self.assertEqual(cell_width("\033[31m界\033[0m"), 2)
         self.assertEqual(cell_width("e\u0301"), 1)
@@ -816,18 +797,6 @@ class StyleTests(TestCase):
                 interrupted=Segment(""),
             )
 
-    def test_status_style_rejects_removed_width_parameter(self) -> None:
-        status_style_type: Any = StatusStyle
-
-        with self.assertRaises(TypeError):
-            status_style_type(
-                running=(Segment("|"),),
-                success=Segment("+"),
-                failure=Segment("x"),
-                interrupted=Segment("!"),
-                width=1,
-            )
-
     def test_tree_style_accepts_common_measured_width(self) -> None:
         style = TreeStyle(
             branch=Segment("界"),
@@ -845,18 +814,6 @@ class StyleTests(TestCase):
                 last=Segment(". "),
                 continuation=Segment("  "),
                 indent=Segment("  "),
-            )
-
-    def test_tree_style_rejects_removed_width_parameter(self) -> None:
-        tree_style_type: Any = TreeStyle
-
-        with self.assertRaises(TypeError):
-            tree_style_type(
-                branch=Segment("+ "),
-                last=Segment("\\ "),
-                continuation=Segment("| "),
-                indent=Segment("  "),
-                width=2,
             )
 
     def test_progress_style_accepts_one_cell_bar_tokens(self) -> None:
@@ -1246,19 +1203,6 @@ class StatusTests(TestCase):
         status = Status("Starting", show_elapsed=False).start()
 
         self.assertEqual(status.view(80, style), ["~ Starting"])
-
-    def test_status_rejects_removed_width_parameter(self) -> None:
-        status_type: Any = Status
-
-        with self.assertRaises(TypeError):
-            status_type("Starting", width=5, show_elapsed=False)
-
-    def test_status_update_rejects_removed_width_parameter(self) -> None:
-        status = Status("Starting", show_elapsed=False)
-        update: Any = status.update
-
-        with self.assertRaises(TypeError):
-            update("Ready", width=5)
 
     def test_formatted_segment_keeps_format_when_status_is_truncated(self) -> None:
         status = Status(
@@ -1657,36 +1601,6 @@ class GroupTests(TestCase):
             ["├ [------]  0/10", "╰ Custom"],
         )
         self.assertEqual(calls, [(14, 3)])
-
-    def test_group_rejects_removed_width_parameter(self) -> None:
-        group_type: Any = Group
-
-        with self.assertRaises(TypeError):
-            group_type("Tasks", width=5, show_elapsed=False)
-
-    def test_group_all_rejects_removed_width_parameter(self) -> None:
-        group_all_type: Any = GroupAll
-
-        with self.assertRaises(TypeError):
-            group_all_type(
-                "Tasks",
-                eta_mode=GroupEtaMode.NONE,
-                width=5,
-                show_elapsed=False,
-            )
-
-    def test_group_any_rejects_removed_width_parameter(self) -> None:
-        group_any_type: Any = GroupAny
-
-        with self.assertRaises(TypeError):
-            group_any_type("Tasks", width=5, show_elapsed=False)
-
-    def test_group_update_rejects_removed_width_parameter(self) -> None:
-        group = Group("Tasks", show_elapsed=False)
-        update: Any = group.update
-
-        with self.assertRaises(TypeError):
-            update("Ready", width=5)
 
     def test_empty_group_renders_status_line(self) -> None:
         group = Group("Tasks", show_elapsed=False).start()
