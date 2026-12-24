@@ -5,6 +5,36 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+This release has the same API and behavior as `0.8.0rc1`.
+
+### Changed
+
+Check these **breaking changes** when upgrading from `0.6.0` on PyPI.
+
+- Call `start()` on each status, progress bar, and group when work begins.
+  For immediate activation, use `bar = footer.add(Progress(total=100)).start()`.
+- Replace `footer.set_title(text)` with `with window_title(text) as set_title:`.
+  The title can now outlive the footer.
+- For the shortest known ETA in `GroupAny`, use `GroupEtaMode.NEXT_COMPLETION`.
+  `GroupEtaMode.PARALLEL` now shows the longest known ETA in both group types.
+
+### Added
+
+- Pass `eta_seconds` to `Progress.update()` or `Progress.advance()` to show
+  progress in files while estimating time from bytes, for example.
+  Choose from five models in `ansi_footer.estimators` or supply your own
+  estimate.
+
+### Fixed
+
+- Nested groups use consistent estimates during redraws. Updating a label
+  or checking child outcomes no longer holds the parent lock while calling
+  application code.
+- The bouncing bar keeps its label aligned across resizes. Group timers
+  stay in place when a multi-day ETA disappears.
+
 ## [0.8.0rc1] - 2026-12-24
 
 This release candidate is available on GitHub only.
@@ -166,7 +196,8 @@ This release candidate is available on GitHub only.
 - First release with a live ANSI footer, text and status rows, progress
   bars, nested task groups, terminal titles and Unicode and ASCII styles.
 
-[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0rc1...HEAD
+[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.8.0
 [0.8.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.7.0rc1...v0.8.0rc1
 [0.7.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.7.0rc1
 [0.6.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.5.0...v0.6.0
