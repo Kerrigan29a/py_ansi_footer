@@ -23,7 +23,7 @@ from typing import Any
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
-from ansi_footer import Footer, PresentationError, Text, auto_refresh
+from ansi_footer import Footer, PresentationError, Text, auto_refresh, window_title
 
 
 class ConsoleWriterTests(TestCase):
@@ -106,6 +106,33 @@ class ConsoleWriterTests(TestCase):
         with self.assertRaises(PresentationError), auto_refresh(self.footer):
             self.fail("work started with an invalid console handle")
         self.assertIs(self.footer._writer, self.original)
+
+    def test_title_and_frame_use_whole_native_requests(self) -> None:
+        requests: list[str] = []
+
+        def write(
+            handle: int, text: str, units: int, count: Any, reserved: Any
+        ) -> bool:
+            requests.append(text)
+            self.assertEqual(units, len(text.encode("utf-16-le")) // 2)
+            count._obj.value = units
+            return True
+
+        self.console.WriteConsoleW.side_effect = write
+        self.footer.add(Text("Ready", show_elapsed=False))
+        with (
+            patch("ansi_footer.title.sys", platform="win32"),
+            patch("ansi_footer.title._fileno", return_value=1),
+            patch("ansi_footer.title._stream_is_terminal", return_value=True),
+            window_title("Build", stream=self.stream, restore="Shell") as set_title,
+            auto_refresh(self.footer),
+        ):
+            set_title("Build 🚀")
+        first, frame, update, last = requests
+        self.assertIn("Ready", frame)
+        self.assertEqual(first, "\033]2;Build\a")
+        self.assertEqual(update, "\033]2;Build 🚀\a")
+        self.assertEqual(last, "\033]2;Shell\a")
 
 
 def _redirected_stdout() -> None:

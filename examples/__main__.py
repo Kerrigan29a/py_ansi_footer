@@ -22,6 +22,7 @@ import subtotals
 import text
 import thread_pool
 import unknown_total
+import window_title
 from _demo import parse_style_argument
 
 
@@ -47,6 +48,7 @@ def main() -> None:
         adaptive_tree,
         dynamic_pipeline,
         thread_pool,
+        window_title,
     ):
         print(f"\n{example.__name__}.py  {example.__doc__}")
         example.demo(style)

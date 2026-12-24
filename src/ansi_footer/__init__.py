@@ -37,6 +37,7 @@ from ansi_footer.style import (
 )
 from ansi_footer.segment import Segment
 from ansi_footer.terminal import has_dark_background
+from ansi_footer.title import window_title
 from ansi_footer.widgets._elapsed import format_elapsed, format_eta
 from ansi_footer.widgets import (
     Group,
@@ -79,4 +80,5 @@ __all__ = [
     "Text",
     "TreeStyle",
     "Widget",
+    "window_title",
 ]

@@ -5,6 +5,13 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change.** Replace `footer.set_title(text)` with
+  `with window_title(text) as set_title:`. Call `set_title(new_text)`
+  inside the block, with or without a footer. Supply `restore="Shell"`
+  to choose an exit title on terminals without a title stack.
+
 ### Added
 
 - Estimate remaining time independently of a terminal with

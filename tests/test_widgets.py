@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import ansi_footer
 import ansi_footer.widgets as widgets
-from ansi_footer.ansi import RESTORE_WINDOW_TITLE, SAVE_WINDOW_TITLE, window_title
 from ansi_footer import (
     ASCIIStyle,
     DarkStyle,
@@ -571,6 +570,7 @@ class StyleTests(TestCase):
                 "Text",
                 "TreeStyle",
                 "Widget",
+                "window_title",
             },
         )
         self.assertNotIn("_validation", ansi_footer.__all__)
@@ -1396,15 +1396,6 @@ class StatusTests(TestCase):
                 status.view(30, DEFAULT_STYLE),
                 [f"{SUCCESS_MARKER} Running             00:00:05"],
             )
-
-
-class AnsiTests(TestCase):
-    def test_control_removes_escape_and_bell_characters(self) -> None:
-        self.assertEqual(window_title("A\033B\007C"), "\033]2;ABC\007")
-
-    def test_title_stack_sequences_use_xterm_window_title_controls(self) -> None:
-        self.assertEqual(SAVE_WINDOW_TITLE, "\033[22;2t")
-        self.assertEqual(RESTORE_WINDOW_TITLE, "\033[23;2t")
 
 
 class SlotTests(TestCase):

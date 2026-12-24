@@ -1091,7 +1091,7 @@ class FooterTests(TestCase):
                     side_effect=AssertionError("capability was re-probed"),
                 ),
                 patch(
-                    "ansi_footer.footer.enable_windows_virtual_terminal",
+                    "ansi_footer._terminal_io.enable_windows_virtual_terminal",
                     side_effect=AssertionError("Windows setup was repeated"),
                 ),
                 patch(
@@ -1377,14 +1377,6 @@ class FooterTests(TestCase):
         self.assertEqual(stream.getvalue(), "")
         self.assertEqual(kernel32.set_modes, [(456, 0x0001 | 0x0004)])
 
-    def test_title_is_disabled_when_stream_is_not_a_terminal(self) -> None:
-        stream = StringIO()
-
-        with Footer(stream=stream) as footer:
-            footer.set_title("Running")
-
-        self.assertEqual(stream.getvalue(), "")
-
     def test_finish_is_silent_for_non_terminal_stream_when_clearing(self) -> None:
         stream = StringIO()
         footer = Footer(stream=stream)
@@ -1594,13 +1586,16 @@ class FooterTests(TestCase):
     def test_closed_stream_error_is_a_presentation_failure(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream)
+        footer.add(Text("Running", show_elapsed=False))
         stream.close()
 
-        with self.assertRaisesRegex(
-            PresentationError,
-            "terminal write failed",
-        ) as caught:
-            footer.set_title("Running")
+        with (
+            patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}),
+            self.assertRaisesRegex(
+                PresentationError, "terminal write failed"
+            ) as caught,
+        ):
+            footer.render()
 
         self.assertIsInstance(caught.exception.__cause__, ValueError)
 
@@ -1937,91 +1932,6 @@ class FooterTests(TestCase):
                 self.assertNotIn("\033[J", stream.getvalue())
                 self.assertEqual(stream.getvalue()[retry_start:], "")
 
-    def test_title_can_be_set_without_occupying_footer_lines(self) -> None:
-        stream = TerminalStringIO()
-        footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(Status("Ready", show_elapsed=False)).start()
-
-        with patch.dict(os.environ, {"COLUMNS": "80", "LINES": "5"}):
-            footer.set_title("Value 3")
-            footer.render()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Value 3\007"
-            + synchronized("\n\n\033[1;4r\033[4;1H\0337\033[5;1H⠋ Ready\033[K\0338"),
-        )
-
-    def test_title_completes_short_save_update_and_restore_writes(self) -> None:
-        expected = "\033[22;2t\033]2;Running\007\033[23;2t"
-
-        for short_write_at in (1, 2, 3):
-            with self.subTest(short_write_at=short_write_at):
-                stream = FaultyTerminalStringIO(short_write_at=short_write_at)
-                footer = Footer(stream=stream)
-
-                footer.set_title("Running")
-                footer.finish()
-
-                self.assertEqual(stream.getvalue(), expected)
-
-    def test_repeated_title_updates_share_one_saved_cycle(self) -> None:
-        stream = TerminalStringIO()
-        footer = Footer(stream=stream)
-
-        footer.set_title("First")
-        footer.set_title("Second")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;First\007\033]2;Second\007\033[23;2t",
-        )
-
-    def test_failed_title_save_does_not_create_restore_obligation(self) -> None:
-        stream = FaultyTerminalStringIO(fail_write_at=1)
-        footer = Footer(stream=stream)
-
-        with self.assertRaisesRegex(PresentationError, "write failed"):
-            footer.set_title("Running")
-        footer.finish()
-
-        self.assertNotIn("\033[23;2t", stream.getvalue())
-
-    def test_failed_title_update_write_preserves_restore_obligation(self) -> None:
-        stream = FaultyTerminalStringIO(fail_write_at=2)
-        footer = Footer(stream=stream)
-
-        with self.assertRaisesRegex(PresentationError, "write failed"):
-            footer.set_title("Running")
-        footer.finish()
-
-        self.assertEqual(stream.getvalue().count("\033[22;2t"), 1)
-        self.assertEqual(stream.getvalue().count("\033[23;2t"), 1)
-        self.assertTrue(stream.getvalue().endswith("\033[23;2t"))
-
-    def test_failed_title_update_flush_preserves_restore_obligation(self) -> None:
-        stream = FaultyTerminalStringIO(fail_flush_at=1)
-        footer = Footer(stream=stream)
-
-        with self.assertRaisesRegex(PresentationError, "flush failed"):
-            footer.set_title("Running")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[23;2t",
-        )
-
-    def test_title_rejects_invalid_write_count(self) -> None:
-        footer = Footer(stream=ZeroWriteTerminalStringIO())
-
-        with self.assertRaisesRegex(
-            PresentationError,
-            "invalid terminal write count",
-        ):
-            footer.set_title("Running")
-
     def test_exit_does_not_finish_widgets_before_clearing(self) -> None:
         stream = TerminalStringIO()
 
@@ -2041,14 +1951,6 @@ class FooterTests(TestCase):
             status.finish_as_success()
 
         self.assertEqual(status.view(80, DEFAULT_STYLE), ["✓ Running"])
-
-    def test_title_restore_is_attempted_on_exit(self) -> None:
-        stream = TerminalStringIO()
-
-        with Footer(stream=stream) as footer:
-            footer.set_title("Running")
-
-        self.assertEqual(stream.getvalue(), "\033[22;2t\033]2;Running\007\033[23;2t")
 
     def test_exit_preserves_body_error_when_presentation_cleanup_fails(self) -> None:
         footer = Footer(stream=TerminalStringIO())
@@ -2094,119 +1996,6 @@ class FooterTests(TestCase):
 
         self.assertIs(caught.exception.__context__, body_error)
 
-    def test_finish_restores_title_when_cleanup_fails(self) -> None:
-        stream = TerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-
-        with patch.object(footer, "_clear", side_effect=RuntimeError("clear failed")):
-            with self.assertRaises(RuntimeError):
-                footer.finish()
-
-        self.assertTrue(stream.getvalue().endswith("\033[23;2t"))
-
-    def test_title_cycle_restarts_after_cleanup_failure(self) -> None:
-        stream = TerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-
-        with patch.object(footer, "_clear", side_effect=RuntimeError("clear failed")):
-            with self.assertRaisesRegex(RuntimeError, "clear failed"):
-                footer.finish()
-
-        footer.set_title("Retrying")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[23;2t"
-            "\033[22;2t\033]2;Retrying\007\033[23;2t",
-        )
-
-    def test_title_restore_is_retried_after_flush_failure(self) -> None:
-        stream = FaultyTerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-        stream.fail_flushes = 1
-
-        with self.assertRaisesRegex(PresentationError, "flush failed"):
-            footer.finish()
-
-        footer.set_title("Retrying")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[23;2t"
-            "\033[22;2t\033]2;Retrying\007\033[23;2t",
-        )
-
-    def test_title_restore_write_is_retried_after_ambiguous_failure(self) -> None:
-        stream = FaultyTerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-        stream.fail_write_at = stream.write_calls + 1
-
-        with self.assertRaisesRegex(PresentationError, "write failed"):
-            footer.finish()
-
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[2\033[23;2t",
-        )
-
-    def test_failed_ambiguous_restore_recovery_remains_retryable(self) -> None:
-        stream = FaultyTerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-        stream.fail_after_complete_write_at = stream.write_calls + 1
-
-        with self.assertRaisesRegex(PresentationError, "write failed"):
-            footer.finish()
-
-        stream.fail_after_complete_write_at = stream.write_calls + 1
-        with self.assertRaisesRegex(PresentationError, "write failed"):
-            footer.set_title("Retrying")
-
-        stream.fail_after_complete_write_at = None
-        footer.set_title("Retrying")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007"
-            "\033[23;2t\033[23;2t\033[23;2t"
-            "\033[22;2t\033]2;Retrying\007\033[23;2t",
-        )
-
-    def test_failed_restore_flush_recovery_remains_pending(self) -> None:
-        stream = FaultyTerminalStringIO()
-        footer = Footer(stream=stream)
-        footer.set_title("Running")
-        stream.fail_flush_at = stream.flush_calls + 1
-
-        with self.assertRaisesRegex(PresentationError, "flush failed"):
-            footer.finish()
-
-        write_calls = stream.write_calls
-        for _ in range(2):
-            stream.fail_flush_at = stream.flush_calls + 1
-            with self.assertRaisesRegex(PresentationError, "flush failed"):
-                footer.set_title("Retrying")
-            self.assertEqual(stream.write_calls, write_calls)
-
-        stream.fail_flush_at = None
-        footer.set_title("Retrying")
-        footer.finish()
-
-        self.assertEqual(
-            stream.getvalue(),
-            "\033[22;2t\033]2;Running\007\033[23;2t"
-            "\033[22;2t\033]2;Retrying\007\033[23;2t",
-        )
-
     def test_finish_can_retry_after_cleanup_fails(self) -> None:
         stream = TerminalStringIO()
         footer = Footer(stream=stream)
@@ -2247,14 +2036,6 @@ class FooterTests(TestCase):
 
         with self.assertRaises(RuntimeError):
             footer.render()
-
-    def test_set_title_after_finish_raises_runtime_error(self) -> None:
-        footer = Footer(stream=TerminalStringIO())
-
-        footer.finish()
-
-        with self.assertRaises(RuntimeError):
-            footer.set_title("Running")
 
     def test_clear_after_finish_is_noop(self) -> None:
         stream = TerminalStringIO()
@@ -2303,13 +2084,12 @@ class FooterTests(TestCase):
             footer,
         ):
             footer.add(widget)
-            footer.set_title("Running")
             footer.render()
 
         output = stream.getvalue()
         self.assertIn("\033[r", output)
         self.assertIn("\0338", output)
-        self.assertTrue(output.endswith("\033[23;2t"))
+        self.assertTrue(output.endswith(CLEAR_LAST_ROW))
 
         footer.finish()
         self.assertEqual(stream.getvalue(), output + "\nRunning\n")
@@ -2406,53 +2186,6 @@ class FooterTests(TestCase):
 
         self.assertEqual(stream.getvalue(), "\nRunning\n")
         self.assertEqual(stream.flush_calls, 3)
-
-    def test_title_flush_retry_does_not_replay_completed_final_output(self) -> None:
-        stream = FaultyTerminalStringIO(fail_flush_at=3)
-        footer = Footer(stream=stream, clear_on_exit=False)
-        footer.add(LinesWidget(["Running"]))
-        footer.set_title("Running")
-
-        with self.assertRaisesRegex(PresentationError, "flush failed"):
-            footer.finish()
-        output = stream.getvalue()
-
-        footer.finish()
-
-        self.assertEqual(stream.getvalue(), output)
-        self.assertEqual(output.count("\nRunning\n"), 1)
-        self.assertEqual(output.count("\033[23;2t"), 1)
-
-    def test_final_output_failure_remains_primary_when_title_restore_fails(
-        self,
-    ) -> None:
-        footer = Footer(stream=TerminalStringIO(), clear_on_exit=False)
-        final_error = PresentationError("final output failed")
-        final_error.__dict__["__notes__"] = ["existing note"]
-        title_error = PresentationError("title restore failed")
-
-        with (
-            patch.object(footer, "_write_final_output", side_effect=final_error),
-            patch.object(
-                footer,
-                "_restore_title_if_needed",
-                side_effect=title_error,
-            ),
-            self.assertRaisesRegex(
-                PresentationError,
-                "final output failed",
-            ) as caught,
-        ):
-            footer.finish()
-
-        self.assertIs(caught.exception, final_error)
-        self.assertEqual(
-            getattr(caught.exception, "__notes__"),
-            [
-                "existing note",
-                "Footer title restoration also failed: title restore failed",
-            ],
-        )
 
     def test_finish_uses_terminal_size_from_stream_file_descriptor(self) -> None:
         stream = FilenoStringIO(123)

@@ -109,6 +109,20 @@ pseudoterminal releases blocked writers. Writers must finish inside the
 block. Earlier descriptor copies and direct access to `/dev/tty` bypass
 this process-wide routing.
 
+### Window titles
+
+The [title context](src/ansi_footer/title.py) owns one save and restore
+pair. It yields an update function that writes an OSC 2 command and
+flushes the stream. An explicit exit title replaces both stack operations.
+The context never reads terminal input. Leaving a footer open, closing it
+or failing to draw a row has no bearing on the title's lifetime.
+
+The POSIX relay forwards title bytes unchanged. A complete title command
+occupies no cells, so the next frame can proceed without a newline. A
+partial command pauses painting until the remaining bytes arrive. The
+reader keeps only a short prefix across reads. An unfinished line of
+ordinary text still needs its newline, even if a title follows it.
+
 ## Laying out a frame
 
 `Footer` checks live output support at construction. Redirected streams stay
@@ -334,8 +348,9 @@ custom view raises. Closing the display leaves widget states unchanged.
 On a [stream](src/ansi_footer/_terminal_io.py), a short write gives an exact
 offset to resume from. A write that raises can leave an unknown prefix on screen.
 The footer can redraw live rows. Replaying a final snapshot could duplicate
-ordinary output, so a later `finish()` retries pending cleanup such as a
-flush or title restoration without writing that snapshot again.
+ordinary output, so a later `finish()` retries a pending flush without
+writing that snapshot again. The title context requests restoration once.
+Repeating a pop after an ambiguous failure could consume an outer title.
 
 The optional [background color query](src/ansi_footer/terminal.py) reads
 terminal input. Applications run it explicitly before workers or prompts
@@ -354,4 +369,5 @@ start, so rendering itself never consumes keystrokes.
 - [Relay tests](tests/test_relay.py) interrupt frames and exercise real terminals in isolated child processes.
 - [Windows tests](tests/test_windows_refresh.py) check native writes and run a concurrent workload under ConPTY.
 - [Terminal tests](tests/test_terminal.py) cover background queries and input mode restoration.
+- [Title tests](tests/test_title.py) cover tab updates, restoration and failure handling.
 - [Docstring examples](tests/test_documentation.py) exercise the public API used in the [reference](docs/api.rst).

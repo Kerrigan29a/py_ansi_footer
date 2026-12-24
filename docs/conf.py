@@ -48,6 +48,8 @@ def _public_signature(app, what, name, obj, options, signature, return_annotatio
     """Show context manager and self types without private type variables."""
     if name == "ansi_footer.auto_refresh":
         return signature, "ContextManager[None]"
+    if name == "ansi_footer.window_title":
+        return signature, "ContextManager[Callable[[str], None]]"
     if name.endswith((".with_format", ".start")):
         return signature, "Self"
     return None

@@ -3,6 +3,8 @@
 
 """ANSI commands used by the renderer. Coordinates start at one."""
 
+import re
+
 RESET_FORMAT = "\033[0m"
 CANCEL_SEQUENCE = "\030"
 CLEAR_TO_LINE_END = "\033[K"
@@ -14,6 +16,7 @@ RESTORE_CURSOR = "\0338"
 RESET_SCROLL_REGION = "\033[r"
 SAVE_WINDOW_TITLE = "\033[22;2t"
 RESTORE_WINDOW_TITLE = "\033[23;2t"
+TITLE_PREFIX = "\033]2;"
 
 
 def cursor_to(row: int, column: int = 1) -> str:
@@ -34,7 +37,7 @@ def scroll_region(top: int, bottom: int) -> str:
     return f"\033[{top};{bottom}r"
 
 
-def window_title(text: str) -> str:
-    """Set the OSC 2 title, stripping embedded escape and bell characters."""
-    title = text.replace("\033", "").replace("\007", "")
-    return f"\033]2;{title}\007"
+def title_command(text: str) -> str:
+    """Keep control characters out of the OSC 2 payload."""
+    title = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
+    return f"{TITLE_PREFIX}{title}\007"

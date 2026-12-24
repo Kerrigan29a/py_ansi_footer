@@ -17,7 +17,15 @@ from threading import Event
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from ansi_footer import Footer, PresentationError, Style, Text, auto_refresh
+from ansi_footer import (
+    Footer,
+    PresentationError,
+    Style,
+    Text,
+    auto_refresh,
+    window_title,
+)
+from ansi_footer._terminal_io import _write_bytes
 
 
 def _during_redraw() -> None:
@@ -136,6 +144,35 @@ def _partial_line() -> None:
             assert not resumed.is_set()
             os.write(1, b"\x82\xac\n")
             assert resumed.wait(3)
+
+
+def _titles() -> None:
+    forwarded = Event()
+    drawn = Event()
+
+    def observe(fd: int, data: bytes) -> None:
+        _write_bytes(fd, data)
+        if data.endswith(b"\a"):
+            forwarded.set()
+
+    class ObservedFooter(Footer):
+        def render(self) -> None:
+            super().render()
+            if self._previous == ["DRAWN"]:
+                drawn.set()
+
+    with (
+        ObservedFooter(stream=sys.stderr) as footer,
+        patch("ansi_footer._relay._write_bytes", side_effect=observe),
+    ):
+        label = footer.add(Text("READY", show_elapsed=False))
+        with auto_refresh(footer, interval=0.005), window_title("Build") as set_title:
+            assert forwarded.wait(3)
+            forwarded.clear()
+            set_title("Build 50%")
+            assert forwarded.wait(3)
+            label.update("DRAWN")
+            assert drawn.wait(3), "title update stalled rendering"
 
 
 def _broken_relay() -> None:
@@ -311,6 +348,33 @@ class RelayTests(TestCase):
         self.assertIn(b"Price: \xe2\x82\xac\r\n", data)
         self.assertLess(data.index(b"Price:"), data.index(b"RESUMED"))
 
+    def test_title_changes_do_not_pause_periodic_redraws(self) -> None:
+        data = self.run_app("titles")
+        self.assertLess(data.index(b"\033]2;Build 50%\a"), data.index(b"DRAWN"))
+        self.assertEqual(data.count(b"\033[23;2t"), 1)
+
+    def test_title_boundaries_survive_any_read_split(self) -> None:
+        from ansi_footer._relay import _line_tail
+
+        commands = [b"\033[22;2t", b"\033]2;Build \xe2\x9c\x93\a", b"\033[23;2t"]
+        data = b"".join(commands)
+        for split in range(len(data) + 1):
+            with self.subTest(split=split):
+                tail = _line_tail(b"", data[:split])
+                self.assertEqual(
+                    tail == b"",
+                    data[:split] in (b"", commands[0], commands[0] + commands[1], data),
+                )
+                self.assertEqual(_line_tail(tail, data[split:]), b"")
+        tail = b""
+        for byte in data:
+            tail = _line_tail(tail, bytes([byte]))
+        self.assertEqual(tail, b"")
+        self.assertIsNone(_line_tail(None, data))
+        self.assertIsNone(_line_tail(b"", b"prompt" + data))
+        self.assertIsNone(_line_tail(b"", data + b"\xe2"))
+        self.assertEqual(_line_tail(None, b"done\n" + data), b"")
+
     def test_failed_reader_releases_writers_and_reports_the_error(self) -> None:
         self.assertEqual(self.run_app("broken"), b"RESTORED\r\n")
 
@@ -330,6 +394,7 @@ if __name__ == "__main__":
         "flood": _flood,
         "redirect": _redirected_stdout,
         "partial": _partial_line,
+        "titles": _titles,
         "broken": _broken_relay,
         "lifecycle": _lifecycle,
         "setup": _partial_setup,

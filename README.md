@@ -110,6 +110,8 @@ The remaining examples explore timing, layout and background work.
   time. `auto_refresh` keeps it moving while a blocking scan prints a message.
 - `python examples/thread_pool.py` queues three downloads for two workers.
   Each bar starts when a worker picks up the job.
+- `python examples/window_title.py` reports completed tests in the tab title.
+  Switch to another tab and watch the count change.
 
 The demos accept `auto`, `default`, `ascii`, `dark` or `light` for `--style`.
 Only `auto`, the default for the demos, queries the terminal background.
@@ -120,7 +122,7 @@ Import the following names from `ansi_footer`.
 
 | Purpose | Names |
 | --- | --- |
-| Display and terminal | `Footer`, `PresentationError`, `has_dark_background` |
+| Display and terminal | `Footer`, `window_title`, `PresentationError`, `has_dark_background` |
 | Time formatting | `format_elapsed`, `format_eta` |
 | Periodic rendering | `auto_refresh` |
 | Content | `Text`, `Status`, `StatusState`, `Progress`, `Subtotals`, `Segment` |
@@ -536,7 +538,7 @@ has supplied a file count.
 specified number of seconds between draws. Use a positive interval.
 A redirected footer stays silent and starts no threads.
 
-Update widgets inside the block. Leave `render()`, `clear()`, title changes
+Update widgets and window titles inside the block. Leave `render()`, `clear()`
 and `finish()` to the code outside it. Exiting stops the timer and waits for
 any draw in progress. The footer stays open. If a background operation
 fails, the error surfaces on exit. If the work also fails, its exception
@@ -563,6 +565,32 @@ application writers can still interleave with each other. On other live
 streams the timer runs, but the application must coordinate concurrent
 output. Use manual rendering for interactive prompts, programs that control
 the cursor or code that needs the original terminal device.
+
+## Window and tab titles
+
+Use `window_title()` to follow a job from another tab, with or without a
+footer. The block sets the initial title and gives you a function to call
+as work completes. No timer or input query is needed.
+
+```python
+from time import sleep
+
+from ansi_footer import window_title
+
+with window_title("Build", restore="Shell") as set_title:
+    for step in ("Compile", "Test", "Package"):
+        set_title(f"Build · {step}")
+        sleep(2)
+```
+
+By default the terminal is asked to save its title on entry and restore it
+on exit, including on Ctrl-C. This requires the
+[xterm title stack](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Title-Modes).
+Some terminals, including [Ghostty 1.4.0](https://github.com/ghostty-org/ghostty/blob/v1.4.0/src/termio/stream_handler.zig#L383-L389),
+can change the title but ignore the save and restore requests. Pass
+`restore="Shell"` to set a known title on exit and skip the stack entirely.
+Use `stream=sys.stderr` if standard output is redirected. A file, a pipe
+or `TERM=dumb` disables title output.
 
 ## Sharing widgets
 
@@ -704,8 +732,8 @@ cursor visibility unchanged.
 
 `Footer.supports_live_rendering` records the capability detected at
 construction. It stays fixed even after a failure or after `finish()`.
-A non-interactive stream or `TERM=dumb` disables live output, title changes
-and the final snapshot. On Windows, `Footer` tries to enable virtual terminal
+A non-interactive stream or `TERM=dumb` disables live output and the
+final snapshot. On Windows, `Footer` tries to enable virtual terminal
 processing with `GetConsoleMode` and `SetConsoleMode`. The terminal needs
 cursor positioning, save and restore, erasing and scrolling margins.
 Support for colored text alone is insufficient.
@@ -776,18 +804,11 @@ both dimensions available can draw again.
 
 `clear()` releases the live area and allows future renders. `finish()` also
 closes the footer. Repeated calls to `finish()` or `clear()` are safe.
-Adding widgets, rendering or changing the title after closing raises
+Adding widgets or rendering after closing raises
 `RuntimeError`. With `clear_on_exit=False`, the footer releases the scrolling
 margins before requesting the final view. That ordinary text uses the current
 width, the last successful width or finally 80 columns. The fallback is only
 for formatting final text.
-
-`set_title()` sends an OSC 2 window title. The footer asks the terminal
-to save the original title before the first change and restore it on exit.
-This requires the [xterm title stack](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Title-Modes).
-Some terminals, including [Ghostty 1.4.0](https://github.com/ghostty-org/ghostty/blob/v1.4.0/src/termio/stream_handler.zig#L383-L389),
-can change the title but ignore the save and restore requests. To preserve
-the title across terminals, use `group.update()` for temporary messages.
 
 ### Handling presentation failures
 
@@ -833,8 +854,9 @@ closed streams, raise `PresentationError` with the original error as
 A later render can redraw the live area. Once writing the final snapshot
 begins, a failure may leave partial output. Retrying `finish()` resumes
 cleanup without repeating that snapshot. If only a flush failed after a
-completed write, the footer retries the flush. A failed title restore write
-can be retried before the next title change or during cleanup.
+completed write, the footer retries the flush. The separate `window_title()`
+block attempts restoration once. Repeating an uncertain restore could
+remove another program's saved title.
 
 If context manager cleanup raises `PresentationError` while an application
 exception is active, the original exception remains primary. The cleanup

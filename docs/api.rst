@@ -19,6 +19,8 @@ Display and refresh
 
 .. autofunction:: auto_refresh
 
+.. autofunction:: window_title
+
 .. autofunction:: has_dark_background
 
 .. autoexception:: PresentationError

@@ -5,7 +5,6 @@
 
 import os
 import sys
-from enum import Enum, auto
 from threading import Lock
 from types import TracebackType
 from typing import Callable, Optional, TextIO, TypeVar, Union
@@ -19,25 +18,19 @@ from ansi_footer._frame import (
     recovery_commands,
     release_commands,
 )
-from ansi_footer._terminal_io import StreamWriter, _fileno
-from ansi_footer._widget import Widget, WidgetT
-from ansi_footer._windows_console import (
-    WindowsConsoleWriter,
-    enable_windows_virtual_terminal,
+from ansi_footer._terminal_io import (
+    StreamWriter,
+    _stream_is_terminal,
+    flush_terminal,
+    write_terminal,
 )
-from ansi_footer.ansi import RESTORE_WINDOW_TITLE, SAVE_WINDOW_TITLE, window_title
+from ansi_footer._widget import Widget, WidgetT
+from ansi_footer._windows_console import WindowsConsoleWriter
 from ansi_footer.style import DEFAULT_STYLE, Style
 from ansi_footer.widgets._layout import snapshot_children, view_children
 
 _FooterT = TypeVar("_FooterT", bound="Footer")
 _FALLBACK_TEXT_WIDTH = 80
-
-
-class _TitlePhase(Enum):
-    INACTIVE = auto()
-    ACTIVE = auto()
-    RESTORE_AMBIGUOUS = auto()
-    RESTORE_FLUSH_PENDING = auto()
 
 
 class Footer:
@@ -85,7 +78,6 @@ class Footer:
         self._partial_line = False
         self._columns = 0
         self._finished = False
-        self._title_phase = _TitlePhase.INACTIVE
         self._is_terminal = _stream_is_terminal(self._stream)
 
     def __enter__(self: _FooterT) -> _FooterT:
@@ -121,27 +113,6 @@ class Footer:
             )
         self._widgets.append(widget)
         return widget
-
-    def set_title(self, title: str) -> None:
-        """Request a window title change on a live terminal.
-
-        The first call asks the terminal to save the original title. Restoration
-        on exit depends on terminal support for the xterm title stack. Use a
-        group heading for a temporary message when restoration is essential.
-        """
-        self._require_open()
-        if not self._is_terminal:
-            return
-        if self._title_phase in (
-            _TitlePhase.RESTORE_AMBIGUOUS,
-            _TitlePhase.RESTORE_FLUSH_PENDING,
-        ):
-            self._restore_title_if_needed()
-        if self._title_phase is _TitlePhase.INACTIVE:
-            self._write(SAVE_WINDOW_TITLE)
-            self._title_phase = _TitlePhase.ACTIVE
-        self._write(window_title(title))
-        self._flush()
 
     def render(self) -> None:
         """Draw one frame, writing only changed rows at a stable size.
@@ -243,7 +214,7 @@ class Footer:
         self._resume_cleanup()
 
     def finish(self) -> None:
-        """Release the terminal, optionally print all rows and restore the title.
+        """Release the terminal and optionally print all rows.
 
         Closing the footer leaves widget outcomes unchanged. Repeated calls
         are safe. If cleanup failed, retrying completes pending work without
@@ -251,23 +222,12 @@ class Footer:
         """
         if self._finished:
             return
-        try:
-            # Release the terminal before calling user code for the final view.
-            if self._is_terminal:
-                size = self._clear()
-                if self._final_output_due:
-                    size = size or _terminal_dimensions(self._stream)
-                    self._write_final_output(size.columns)
-        except BaseException as error:
-            try:
-                self._restore_title_if_needed()
-            except PresentationError as cleanup_error:
-                add_note(
-                    error, f"Footer title restoration also failed: {cleanup_error}"
-                )
-            raise
-        else:
-            self._restore_title_if_needed()
+        # Release the terminal before calling user code for the final view.
+        if self._is_terminal:
+            size = self._clear()
+            if self._final_output_due:
+                size = size or _terminal_dimensions(self._stream)
+                self._write_final_output(size.columns)
         self._finished = True
 
     def _abort_frame(
@@ -291,16 +251,10 @@ class Footer:
         self._pending_cleanup = None
 
     def _write(self, text: str) -> None:
-        try:
-            self._writer.write(text)
-        except (OSError, ValueError) as error:
-            raise PresentationError(f"terminal write failed: {error}") from error
+        write_terminal(self._writer, text)
 
     def _flush(self) -> None:
-        try:
-            self._writer.flush()
-        except (OSError, ValueError) as error:
-            raise PresentationError(f"terminal flush failed: {error}") from error
+        flush_terminal(self._writer)
 
     @property
     def supports_live_rendering(self) -> bool:
@@ -346,20 +300,6 @@ class Footer:
         self._pending_cleanup = ""
         self._resume_cleanup()
 
-    def _restore_title_if_needed(self) -> None:
-        if self._title_phase is _TitlePhase.INACTIVE:
-            return
-
-        if self._title_phase in (
-            _TitlePhase.ACTIVE,
-            _TitlePhase.RESTORE_AMBIGUOUS,
-        ):
-            self._title_phase = _TitlePhase.RESTORE_AMBIGUOUS
-            self._write(RESTORE_WINDOW_TITLE)
-            self._title_phase = _TitlePhase.RESTORE_FLUSH_PENDING
-        self._flush()
-        self._title_phase = _TitlePhase.INACTIVE
-
     def _require_open(self) -> None:
         if self._finished:
             raise RuntimeError("finished footer cannot be used")
@@ -390,25 +330,3 @@ def _positive_int_env(name: str) -> int:
         return max(0, int(os.environ.get(name, "0")))
     except ValueError:
         return 0
-
-
-def _stream_is_terminal(stream: TextIO) -> bool:
-    if os.environ.get("TERM") == "dumb":
-        return False
-    descriptor = _fileno(stream)
-    if descriptor is None:
-        return _stream_reports_terminal(stream)
-    if sys.platform == "win32":
-        return enable_windows_virtual_terminal(stream)
-    else:
-        try:
-            return os.isatty(descriptor)
-        except (OSError, ValueError):
-            return _stream_reports_terminal(stream)
-
-
-def _stream_reports_terminal(stream: TextIO) -> bool:
-    try:
-        return stream.isatty()
-    except (AttributeError, OSError, ValueError):
-        return False

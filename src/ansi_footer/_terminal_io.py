@@ -4,11 +4,18 @@
 """Write complete frames to streams and forward byte sequences to descriptors."""
 
 import os
+import sys
 from collections.abc import Callable
 from functools import partial
 from io import TextIOWrapper
 from threading import current_thread, main_thread
-from typing import Optional, TextIO, TypeVar
+from typing import Optional, TextIO, TypeVar, Union
+
+from ansi_footer._errors import PresentationError
+from ansi_footer._windows_console import (
+    WindowsConsoleWriter,
+    enable_windows_virtual_terminal,
+)
 
 _Chunk = TypeVar("_Chunk", str, bytes)
 
@@ -18,6 +25,28 @@ def _fileno(stream: TextIO) -> Optional[int]:
         return stream.fileno()
     except (AttributeError, OSError, ValueError):
         return None
+
+
+def _stream_is_terminal(stream: TextIO) -> bool:
+    if os.environ.get("TERM") == "dumb":
+        return False
+    descriptor = _fileno(stream)
+    if descriptor is None:
+        return _stream_reports_terminal(stream)
+    if sys.platform == "win32":
+        return enable_windows_virtual_terminal(stream)
+    else:
+        try:
+            return os.isatty(descriptor)
+        except (OSError, ValueError):
+            return _stream_reports_terminal(stream)
+
+
+def _stream_reports_terminal(stream: TextIO) -> bool:
+    try:
+        return stream.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 class StreamWriter:
@@ -50,6 +79,24 @@ class StreamWriter:
             self._stream.buffer.flush()
         else:
             self._stream.flush()
+
+
+def write_terminal(
+    writer: Union[StreamWriter, WindowsConsoleWriter], text: str
+) -> None:
+    """Report a failed terminal write without masking interrupts."""
+    try:
+        writer.write(text)
+    except (OSError, ValueError) as error:
+        raise PresentationError(f"terminal write failed: {error}") from error
+
+
+def flush_terminal(writer: Union[StreamWriter, WindowsConsoleWriter]) -> None:
+    """Keep flushing separate so a retry never repeats completed output."""
+    try:
+        writer.flush()
+    except (OSError, ValueError) as error:
+        raise PresentationError(f"terminal flush failed: {error}") from error
 
 
 def _write_text(stream: TextIO, text: str) -> None:

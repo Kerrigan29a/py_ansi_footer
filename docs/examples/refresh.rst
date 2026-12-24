@@ -112,3 +112,22 @@ backup outcome before the final snapshot.
 
 For the limits of concurrent output on different terminals, see
 :ref:`index:Sharing a terminal` in the user guide.
+
+.. _examples/window_title.py:
+
+Following tests from another tab
+--------------------------------
+
+Switch tabs during the run. The title changes only when a test finishes.
+The spinner continues between tests. The title block surrounds the footer
+so it can report the outcome after the last row has been printed.
+
+.. literalinclude:: ../../examples/window_title.py
+   :language: python
+   :caption: `python examples/window_title.py` · :download:`Full script <../../examples/window_title.py>` · :ref:`Setup <download-setup>`
+   :lineno-match:
+   :pyobject: demo
+
+The terminal can restore its saved title on exit if it supports the
+xterm title stack. See :ref:`index:Window and tab titles` for a standalone
+example with an explicit exit title.

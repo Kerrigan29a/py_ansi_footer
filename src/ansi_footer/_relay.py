@@ -15,12 +15,47 @@ from typing import BinaryIO, Optional
 
 from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._terminal_io import StreamWriter, _fileno, _write_bytes
+from ansi_footer.ansi import RESTORE_WINDOW_TITLE, SAVE_WINDOW_TITLE, TITLE_PREFIX
 from ansi_footer.footer import Footer
 
 # This module is imported lazily only on systems with POSIX PTYs.
 assert sys.platform != "win32"
 
 _owners = {1: Lock(), 2: Lock()}
+_TITLE = TITLE_PREFIX.encode("ascii")
+_SAVE = SAVE_WINDOW_TITLE.encode("ascii")
+_RESTORE = RESTORE_WINDOW_TITLE.encode("ascii")
+
+
+def _line_tail(previous: Optional[bytes], data: bytes) -> Optional[bytes]:
+    """Return an incomplete control prefix, empty at a boundary, or None for text."""
+    if data.endswith(b"\n"):
+        return b""
+    _, newline, tail = data.rpartition(b"\n")
+    if not newline:
+        if previous is None:
+            return None
+        tail = previous + tail
+
+    # A title occupies no cells. Reads can split a command anywhere, even
+    # inside its UTF-8 payload. Retain only the prefix until the bell.
+    pos = 0
+    while pos < len(tail):
+        if tail.startswith(_TITLE, pos):
+            end = tail.find(b"\a", pos)
+            if end < 0:
+                return _TITLE
+            pos = end + 1
+        elif tail.startswith((_SAVE, _RESTORE), pos):
+            pos += len(_SAVE)
+        else:
+            rest = tail[pos:]
+            return (
+                rest
+                if any(c.startswith(rest) for c in (_TITLE, _SAVE, _RESTORE))
+                else None
+            )
+    return b""
 
 
 def _read_chunks(
@@ -59,13 +94,15 @@ def _forward(
 
         def copy() -> None:
             nonlocal failure
+            tail: Optional[bytes] = b""
             try:
                 for data in _read_chunks(selector, master.fileno(), wake):
+                    tail = _line_tail(tail, data)
                     with footer._output_lock:
                         _write_bytes(terminal, data)
                         # Do not insert ANSI controls inside a split string,
                         # a prompt, or an unfinished multibyte character.
-                        footer._partial_line = not data.endswith(b"\n")
+                        footer._partial_line = tail != b""
             except BaseException as error:
                 failure = error
                 # Without a reader, writes would hang once the PTY fills.

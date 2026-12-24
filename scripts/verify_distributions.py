@@ -20,6 +20,7 @@ from typing import get_type_hints
 
 from ansi_footer import (
     ASCIIStyle, Footer, Progress, StatusState, Style, Subtotals, __version__, auto_refresh,
+    window_title,
 )
 from ansi_footer.estimators import MovingAverageEstimator
 
@@ -31,6 +32,10 @@ assert files("ansi_footer").joinpath("py.typed").is_file()
 times = iter([0.0, 3.0])
 estimate = MovingAverageEstimator(total=4, window=5, clock=lambda: next(times))
 assert estimate.update(1) == 9
+output = StringIO()
+with window_title("Test", stream=output) as set_title:
+    set_title("Done")
+assert output.getvalue() == ""
 with Footer(stream=StringIO()) as footer:
     progress = footer.add(Progress(total=None, show_elapsed=False, show_eta=False))
     assert progress.state is StatusState.PENDING
