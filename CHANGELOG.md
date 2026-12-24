@@ -35,6 +35,8 @@ During the 0.x series, minor releases can include breaking changes.
   parent locks and are called once per occurrence.
 - A group remains readable from another thread while `finish()` consults
   child states. Concurrent changes to the group are rejected.
+- Elapsed time in a group heading stays aligned when a multi-day ETA
+  disappears on completion.
 
 ## [0.7.0rc1] - 2026-12-24
 

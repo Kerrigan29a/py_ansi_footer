@@ -171,6 +171,7 @@ class _AggregateGroup(_GroupBase):
             raise TypeError("eta_mode must be a GroupEtaMode")
         super().__init__(text, show_marker=show_marker, show_elapsed=show_elapsed)
         self._eta_mode = eta_mode
+        self._last_display_eta: Optional[float] = None
 
     def finish(self) -> None:
         """Record the outcome from one snapshot of participating child states.
@@ -216,11 +217,16 @@ class _AggregateGroup(_GroupBase):
         if self._eta_mode is GroupEtaMode.NONE or heading.state is StatusState.PENDING:
             return _GroupFrame(heading, widgets)
 
-        remaining = None
-        selected: Sequence[FrameChild] = widgets
-        if heading.state is StatusState.RUNNING:
-            selected = [_sample(child, style, animation_step) for child in widgets]
-            remaining = self._aggregate_eta(selected)
+        if heading.state is not StatusState.RUNNING:
+            # Measure the hidden suffix with the current style, including days.
+            with self._lock:
+                previous = self._last_display_eta
+            return _GroupFrame(heading, widgets, eta=render_eta(previous, style.eta))
+
+        selected = [_sample(child, style, animation_step) for child in widgets]
+        remaining = self._aggregate_eta(selected)
+        with self._lock:
+            self._last_display_eta = remaining
         return _GroupFrame(
             heading, selected, remaining, render_eta(remaining, style.eta)
         )

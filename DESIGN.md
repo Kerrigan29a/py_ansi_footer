@@ -242,6 +242,11 @@ twice samples it twice. Separate tasks can advance between samples, and
 custom views and ETA providers still control their own observations.
 A direct `eta_seconds()` call reads current values without rendering rows.
 
+When a group closes, its elapsed time stays in the same column. The
+heading keeps the last displayed duration for measuring the hidden ETA,
+including any day count. It measures the suffix again in the current
+style and never asks a finished child for an estimate.
+
 An aggregate claims the right to finish under its lock, then releases the
 lock before reading any child states. Concurrent mutations and recursive
 observations from a child getter are rejected. A separate refresh thread

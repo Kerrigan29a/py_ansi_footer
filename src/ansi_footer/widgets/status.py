@@ -84,7 +84,7 @@ class _StatusRow:
         suffix = elapsed
         if elapsed and eta:
             extra = 1 + cell_width(eta)
-            if len(elapsed) + extra + bool(text) <= columns:
+            if cell_width(elapsed) + extra + bool(text) <= columns:
                 if running:
                     suffix += " " + eta
                 else:

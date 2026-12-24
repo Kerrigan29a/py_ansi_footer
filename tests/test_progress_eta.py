@@ -7,7 +7,15 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from ansi_footer import ASCIIStyle, GroupAll, GroupAny, GroupEtaMode, Progress
+from ansi_footer import (
+    ASCIIStyle,
+    EtaStyle,
+    GroupAll,
+    GroupAny,
+    GroupEtaMode,
+    Progress,
+    Segment,
+)
 from ansi_footer.segment import cell_width
 
 CLOCK = "ansi_footer.widgets._elapsed.monotonic"
@@ -146,3 +154,30 @@ class ProgressEtaTests(TestCase):
         bar.finish_as_interrupted()
         self.assertIsNone(bar.eta_seconds())
         self.assertEqual(bar.view(64, STYLE)[0], "!" + row[1:].split(" (ETA")[0])
+
+    def test_group_reserves_the_last_drawn_duration_with_the_current_style(
+        self,
+    ) -> None:
+        wide = ASCIIStyle(eta=EtaStyle(Segment("<"), Segment("剩余"), Segment(">")))
+        with patch(CLOCK, return_value=0) as clock:
+            group = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL).start()
+            child = group.add(Progress(total=100)).start()
+            clock.return_value = 5
+            child.update(1, eta_seconds=12 * 86400 + 0.1)
+            running = group.view(72, STYLE)[0]
+            self.assertTrue(running.endswith("00:00:05 (ETA 12d 00:00:01)"))
+            # A query without a draw must not change the occupied columns.
+            child.update(2, eta_seconds=1)
+            self.assertEqual(group.eta_seconds(), 1)
+            child.finish_as_interrupted()
+            group.finish()
+
+            self.assertIsNone(group.eta_seconds())
+            final = group.view(72, STYLE)[0]
+            self.assertEqual(final, "!" + running[1:].split(" (ETA")[0])
+            resized = group.view(60, wide)[0]
+            self.assertTrue(resized.endswith("00:00:05"))
+            self.assertEqual(
+                cell_width(resized), 60 - cell_width(" <剩余 12d 00:00:01>")
+            )
+            self.assertEqual(group.view(20, wide)[0], "! Tests     00:00:05")
