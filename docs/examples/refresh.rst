@@ -118,9 +118,9 @@ For the limits of concurrent output on different terminals, see
 Following tests from another tab
 --------------------------------
 
-Switch tabs during the run. The title changes only when a test finishes.
-The spinner continues between tests. The title block surrounds the footer
-so it can report the outcome after the last row has been printed.
+Switch tabs during the run. The title counts completed tests while the
+spinner continues between them. On Ctrl-C the demo marks both the
+final row and the title as interrupted, then propagates the interrupt.
 
 .. literalinclude:: ../../examples/window_title.py
    :language: python
@@ -128,6 +128,7 @@ so it can report the outcome after the last row has been printed.
    :lineno-match:
    :pyobject: demo
 
-The terminal can restore its saved title on exit if it supports the
-xterm title stack. See :ref:`index:Window and tab titles` for a standalone
-example with an explicit exit title.
+Terminals with the xterm title stack restore the saved title on exit.
+Others can keep the last update, such as ``Tests passed`` or
+``Tests interrupted``. See :ref:`index:Window and tab titles` for a
+standalone example with an explicit exit title.
