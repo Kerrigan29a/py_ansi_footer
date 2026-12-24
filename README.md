@@ -464,6 +464,13 @@ observations free of side effects. Group completion reads only states.
 During that transition, re-entering the group raises `RuntimeError` except
 when reading its state.
 
+For a custom bar label or ETA, use
+`bar.update(count, label=name, eta_seconds=seconds)`. Overriding `Progress.view()`
+takes ownership of the entire row, including its column widths, even when
+calling `super().view()`. Overriding only `eta_seconds()` affects the
+estimate a parent reads. The built-in row uses the estimate stored with
+its count.
+
 ## Threading and output
 
 Use one footer per terminal. If your program already has a loop that wakes
@@ -602,9 +609,10 @@ or `TERM=dumb` disables title output.
 
 Workers can update built-in widgets while another thread renders. Each
 widget reads its own state under a lock. A group selects slot occupants
-once per view, so its header estimate and child rows refer to the same
-widgets. Counts can still change between those reads. A custom widget
-shared between threads is responsible for synchronizing its own data.
+once per view, including in nested groups. A built-in bar shares one
+count and ETA sample with the headings above it. Other tasks can still
+change while the tree is being drawn. A custom widget shared between
+threads is responsible for synchronizing its own data.
 
 A slot releases its lock before calling its child's `view()`. A concurrent
 `set()` or `clear()` can return while the previous occupant is still being

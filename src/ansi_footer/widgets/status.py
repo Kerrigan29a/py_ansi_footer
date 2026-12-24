@@ -3,6 +3,7 @@
 
 """Task messages and group headers with a shared state marker."""
 
+from dataclasses import dataclass
 from typing import Optional
 
 from ansi_footer.segment import Segment, cell_width, content_segment, fit_line
@@ -47,26 +48,36 @@ class Status(StatefulWidget):
         animation_step: Optional[int] = None,
     ) -> list[str]:
         """Render a single row using the supplied frame or the local spinner."""
-        return self._view_with_eta(columns, "", style, animation_step=animation_step)
+        row = self._row(style, animation_step)
+        return [row.render(columns, style)]
 
-    def _view_with_eta(
-        self,
-        columns: int,
-        eta: str,
-        style: Style,
-        *,
-        animation_step: Optional[int] = None,
-    ) -> list[str]:
+    def _row(self, style: Style, animation_step: Optional[int]) -> "_StatusRow":
         with self._lock:
-            content = self._content
-            marker = self._marker_segment(style, animation_step)
-            elapsed = self._elapsed.text()
-            running = self._state is StatusState.RUNNING
-        text = content.render()
+            return _StatusRow(
+                self._state,
+                self._content,
+                self._marker_segment(style, animation_step),
+                self._elapsed.text(),
+            )
+
+
+@dataclass(frozen=True)
+class _StatusRow:
+    """One message or heading, sampled before observing any children."""
+
+    state: StatusState
+    content: Segment
+    marker: Optional[Segment]
+    elapsed: str
+
+    def render(self, columns: int, style: Style, eta: str = "") -> str:
+        elapsed = self.elapsed
+        running = self.state is StatusState.RUNNING
+        text = self.content.render()
         if not cell_width(text):
             text = ""
-        if marker is not None:
-            text = marker.render() + (" " + text if text else "")
+        if self.marker is not None:
+            text = self.marker.render() + (" " + text if text else "")
 
         # Keep elapsed time in place when a group finishes. On narrow
         # terminals it takes priority over the estimate.
@@ -80,4 +91,4 @@ class Status(StatefulWidget):
                     columns -= extra
         elif running and eta:
             suffix = eta
-        return [fit_line(text, columns, suffix=suffix, ellipsis=style.ellipsis)]
+        return fit_line(text, columns, suffix=suffix, ellipsis=style.ellipsis)

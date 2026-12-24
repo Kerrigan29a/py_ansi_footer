@@ -9,7 +9,17 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest import TestCase
 
-from ansi_footer import DEFAULT_STYLE, Group, GroupAll, Progress, Status, Text
+from ansi_footer import (
+    DEFAULT_STYLE,
+    Group,
+    GroupAll,
+    GroupEtaMode,
+    Progress,
+    Status,
+    StatusState,
+    Style,
+    Text,
+)
 
 
 class LabelTests(TestCase):
@@ -66,3 +76,31 @@ class LabelTests(TestCase):
         with self.assertRaises(RuntimeError):
             group.update(Label())
         self.assertIn("Original", group.view(60, DEFAULT_STYLE)[0])
+
+
+class ObservationTests(TestCase):
+    def test_child_observations_can_wait_for_a_parent_update(self) -> None:
+        group = GroupAll("Before", eta_mode=GroupEtaMode.PARALLEL).start()
+
+        class Child:
+            @property
+            def state(self) -> StatusState:
+                pool.submit(group.update, "State").result(2)
+                return StatusState.RUNNING
+
+            def eta_seconds(self) -> int:
+                pool.submit(group.update, "Estimate").result(2)
+                return 4
+
+            def view(
+                self, columns: int, style: Style, *, animation_step: int | None = None
+            ) -> list[str]:
+                return ["Child"]
+
+        group.add(Child())
+        with ThreadPoolExecutor(1) as pool:
+            first = group.view(50, DEFAULT_STYLE)
+            self.assertIn("Before", first[0])
+            self.assertTrue(first[0].endswith("(ETA 00:00:04)"))
+            self.assertEqual(group.eta_seconds(), 4)
+            self.assertIn("Estimate", group.view(50, DEFAULT_STYLE)[0])

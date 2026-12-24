@@ -3,13 +3,16 @@
 
 """Resolve slots and measure siblings before rendering a widget tree."""
 
-from typing import Optional
+from collections.abc import Sequence
+from typing import Optional, Union
 
 from ansi_footer._widget import Widget
 from ansi_footer.style import Style
 from ansi_footer.widgets._bars import ProgressRow, progress_lines
 from ansi_footer.widgets.progress import Progress
 from ansi_footer.widgets.slot import Slot
+
+FrameChild = Union[Widget, ProgressRow]
 
 
 def snapshot_children(widgets: list[Widget]) -> list[Widget]:
@@ -23,7 +26,7 @@ def snapshot_children(widgets: list[Widget]) -> list[Widget]:
 
 
 def view_children(
-    widgets: list[Widget],
+    widgets: Sequence[FrameChild],
     columns: int,
     style: Style,
     animation_step: Optional[int],
@@ -34,7 +37,9 @@ def view_children(
     for widget in widgets:
         # A subclass that overrides view() controls its own layout.
         if isinstance(widget, Progress) and type(widget).view is Progress.view:
-            bars[len(blocks)] = widget._row(style, animation_step)
+            widget = widget._row(style, animation_step)
+        if isinstance(widget, ProgressRow):
+            bars[len(blocks)] = widget
             blocks.append([])
         else:
             lines = widget.view(columns, style, animation_step=animation_step)

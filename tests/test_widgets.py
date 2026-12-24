@@ -2006,6 +2006,54 @@ class GroupTests(TestCase):
         self.assertTrue(second[0].endswith("(ETA 00:00:07)"))
         self.assertEqual(second[1:], ["╰ New"])
 
+    def test_nested_estimates_and_rows_share_the_same_slot_occupant(self) -> None:
+        outer = GroupAll("Outer", eta_mode=GroupEtaMode.PARALLEL).start()
+        inner = outer.add(
+            GroupAny("Inner", eta_mode=GroupEtaMode.NEXT_COMPLETION)
+        ).start()
+        slot = inner.add(Slot())
+        old = slot.set(ReentrantEtaWidget(["Old"], 4, state=StatusState.RUNNING))
+        new = EtaSpyWidget(["New"], 7)
+        old.set_on_eta(lambda: slot.set(new))
+
+        for value, name in ((4, "Old"), (7, "New")):
+            parent, child, row = outer.view(70, DEFAULT_STYLE)
+            for header in (parent, child):
+                self.assertTrue(header.endswith(f"(ETA 00:00:0{value})"))
+            self.assertEqual(row, f"  ╰ {name}")
+        self.assertEqual((old.eta_calls, new.eta_calls), (1, 1))
+
+    def test_nested_groups_read_each_eta_once_per_occurrence_and_frame(self) -> None:
+        root = GroupAll(eta_mode=GroupEtaMode.PARALLEL).start()
+        group = root
+        counters = []
+        for _ in range(8):
+            counters.append(group.add(EtaSpyWidget([], 4)))
+            group = group.add(GroupAll(eta_mode=GroupEtaMode.PARALLEL)).start()
+        twice = group.add(EtaSpyWidget(["Twice"], 6))
+        group.add(twice)
+        for frame in (1, 2):
+            rows = root.view(80, DEFAULT_STYLE)
+            self.assertEqual([child.eta_calls for child in counters], [frame] * 8)
+            self.assertEqual(twice.eta_calls, 2 * frame)
+            self.assertEqual(sum("Twice" in row for row in rows), 2)
+
+    def test_nested_group_preserves_custom_view_and_estimate(self) -> None:
+        class CustomGroup(GroupAll):
+            def eta_seconds(self) -> float:
+                return 42
+
+            def view(
+                self, columns: int, style: Style, *, animation_step: int | None = None
+            ) -> list[str]:
+                return [f"{columns}/{animation_step}"]
+
+        root = GroupAll(eta_mode=GroupEtaMode.PARALLEL).start()
+        root.add(CustomGroup()).start()
+        header, child = root.view(50, DEFAULT_STYLE, animation_step=5)
+        self.assertTrue(header.endswith("(ETA 00:00:42)"))
+        self.assertEqual(child, "╰ 48/5")
+
     def test_zero_line_stateful_child_participates_in_group_eta(self) -> None:
         group = GroupAll(
             "Tasks",

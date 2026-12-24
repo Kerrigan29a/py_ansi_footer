@@ -228,15 +228,19 @@ that publishes the change. A slow `__str__` leaves the previous content
 readable. Stateful widgets check that the task is still open when they
 commit, so a concurrent finish cannot receive a late label.
 
-A [group](src/ansi_footer/widgets/group.py) selects its children once per
-view. Each [`Slot`](src/ansi_footer/widgets/slot.py) contributes its current
-occupant, if any. The group uses that selection for both the header estimate
-and the child rows. It releases its lock before calling child views.
+A [group](src/ansi_footer/widgets/group.py) copies its heading and child
+references under its own lock. After releasing it the renderer resolves
+each [`Slot`](src/ansi_footer/widgets/slot.py) and reads child states and
+estimates. Each nested aggregate supplies its selected children and
+estimate to the same draw. A built-in progress row supplies both numeric
+seconds and the formatted cells, even when the row hides its ETA.
 
 Suppose a worker replaces download A with B while the group is computing
 A's estimate. The current frame still draws A. The next frame can show B.
-A's count may advance between the estimate and its row because each child
-supplies its own snapshot when read.
+The selection lasts for one occurrence in one draw. Adding the same widget
+twice samples it twice. Separate tasks can advance between samples, and
+custom views and ETA providers still control their own observations.
+A direct `eta_seconds()` call reads current values without rendering rows.
 
 ## Task states and timing
 

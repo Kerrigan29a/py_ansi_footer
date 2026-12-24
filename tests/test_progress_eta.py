@@ -15,6 +15,19 @@ STYLE = ASCIIStyle()
 
 
 class ProgressEtaTests(TestCase):
+    def test_nested_headings_and_bar_use_one_elapsed_sample(self) -> None:
+        outer = GroupAll("Outer", eta_mode=GroupEtaMode.PARALLEL).start()
+        inner = outer.add(GroupAny("Inner", eta_mode=GroupEtaMode.PARALLEL)).start()
+        bar = inner.add(Progress(total=10)).start()
+        bar.advance(5)
+        with patch.object(bar._elapsed, "elapsed_seconds", side_effect=[2, 7]) as clock:
+            for seconds in (2, 7):
+                rows = outer.view(80, STYLE)
+                self.assertEqual(len(rows), 3)
+                for row in rows:
+                    self.assertTrue(row.endswith(f"(ETA 00:00:0{seconds})"), row)
+            self.assertEqual(clock.call_count, 2)
+
     def test_row_and_group_share_the_estimate_without_changing_the_rate(self) -> None:
         with patch(CLOCK, return_value=0) as clock:
             group = GroupAll("Install", eta_mode=GroupEtaMode.PARALLEL).start()

@@ -30,6 +30,9 @@ During the 0.x series, minor releases can include breaking changes.
 
 - Slow message conversions no longer block rendering a text row, status
   or group heading. A task that finishes during conversion keeps its text.
+- Nested group headings and rows now use the same slot occupants and
+  progress estimates during a redraw. Child ETA providers run outside
+  parent locks and are called once per occurrence.
 
 ## [0.7.0rc1] - 2026-12-24
 

@@ -258,7 +258,7 @@ class Progress(StatefulWidget):
             initial = self._initial
             eta = self._eta
             label = self._label
-            running = self._state is StatusState.RUNNING
+            state = self._state
             elapsed_seconds = self._elapsed.elapsed_seconds()
             marker = self._marker_segment(style, animation_step)
 
@@ -288,6 +288,8 @@ class Progress(StatefulWidget):
         return ProgressRow(
             current=current,
             total=total,
+            state=state,
+            remaining=remaining if state is StatusState.RUNNING else None,
             started=elapsed_seconds is not None,
             count_text=_format_count(current, scale),
             total_text=_format_count(total, scale) if total is not None else "",
@@ -302,6 +304,6 @@ class Progress(StatefulWidget):
             if self._show_rate
             else "",
             elapsed=f" {elapsed}" if elapsed else "",
-            eta=eta_text if running else "",
+            eta=eta_text if state is StatusState.RUNNING else "",
             eta_width=cell_width(eta_text),
         )

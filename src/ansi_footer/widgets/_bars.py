@@ -8,6 +8,7 @@ from typing import Optional
 
 from ansi_footer.segment import cell_width, fit_text
 from ansi_footer.style import ProgressStyle, Style
+from ansi_footer.widgets._state import StatusState
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,8 @@ class ProgressRow:
 
     current: int
     total: Optional[int]
+    state: StatusState
+    remaining: Optional[float]
     started: bool
     count_text: str
     total_text: str

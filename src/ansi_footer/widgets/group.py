@@ -3,8 +3,9 @@
 
 """Tree layout, explicit task outcomes and aggregate outcomes."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum, auto
 from threading import RLock
 from typing import Optional, TypeVar
@@ -13,10 +14,12 @@ from ansi_footer._validation import validate_eta_seconds
 from ansi_footer._widget import Widget, WidgetT
 from ansi_footer.segment import Segment, cell_width, clip_text, fit_text
 from ansi_footer.style import Style
+from ansi_footer.widgets._bars import ProgressRow
 from ansi_footer.widgets._elapsed import render_eta
-from ansi_footer.widgets._layout import snapshot_children, view_children
+from ansi_footer.widgets._layout import FrameChild, snapshot_children, view_children
 from ansi_footer.widgets._state import StatusState, UNFINISHED
-from ansi_footer.widgets.status import Status
+from ansi_footer.widgets.progress import Progress
+from ansi_footer.widgets.status import Status, _StatusRow
 
 _GroupT = TypeVar("_GroupT", bound="_GroupBase")
 
@@ -99,34 +102,21 @@ class _GroupBase:
         A slot is resolved once per frame. Progress bars at the same level
         share columns, and nested groups measure their own children.
         """
+        frame = self._frame(style, animation_step)
+        return frame.view(columns, style, animation_step=animation_step)
+
+    def _snapshot(
+        self, style: Style, animation_step: Optional[int]
+    ) -> tuple[_StatusRow, list[Widget]]:
         with self._lock:
             self._require_not_finishing()
-            widgets = snapshot_children(self._widgets)
-            lines = self._status._view_with_eta(
-                columns,
-                self._status_eta(widgets, style),
-                style,
-                animation_step=animation_step,
-            )
+            heading = self._status._row(style, animation_step)
+            widgets = self._widgets.copy()
+        return heading, snapshot_children(widgets)
 
-        tree_columns = cell_width(style.tree.branch.render())
-        child_columns = max(0, columns - tree_columns)
-
-        visible_children = view_children(widgets, child_columns, style, animation_step)
-
-        for index, child_lines in enumerate(visible_children):
-            is_last = index == len(visible_children) - 1
-            first_prefix = style.tree.last if is_last else style.tree.branch
-            next_prefix = style.tree.indent if is_last else style.tree.continuation
-
-            for child_index, line in enumerate(child_lines):
-                prefix = first_prefix if child_index == 0 else next_prefix
-                lines.append(_prefixed_line(prefix, line, columns, style))
-
-        return lines
-
-    def _status_eta(self, widgets: list[Widget], style: Style) -> str:
-        return ""
+    def _frame(self, style: Style, animation_step: Optional[int]) -> "_GroupFrame":
+        heading, widgets = self._snapshot(style, animation_step)
+        return _GroupFrame(heading, widgets)
 
     def _require_open(self) -> None:
         self._require_not_finishing()
@@ -216,22 +206,27 @@ class _AggregateGroup(_GroupBase):
             self._require_not_finishing()
             if (
                 self._eta_mode is GroupEtaMode.NONE
-                or self.state is not StatusState.RUNNING
+                or self._status.state is not StatusState.RUNNING
             ):
                 return None
-            return self._aggregate_eta(snapshot_children(self._widgets))
+            widgets = self._widgets.copy()
+        return self._aggregate_eta(snapshot_children(widgets))
 
-    def _status_eta(self, widgets: list[Widget], style: Style) -> str:
-        state = self.state
-        if self._eta_mode is GroupEtaMode.NONE or state is StatusState.PENDING:
-            return ""
-        # A closed group retains the timer columns without consulting its children.
-        remaining = (
-            self._aggregate_eta(widgets) if state is StatusState.RUNNING else None
+    def _frame(self, style: Style, animation_step: Optional[int]) -> "_GroupFrame":
+        heading, widgets = self._snapshot(style, animation_step)
+        if self._eta_mode is GroupEtaMode.NONE or heading.state is StatusState.PENDING:
+            return _GroupFrame(heading, widgets)
+
+        remaining = None
+        selected: Sequence[FrameChild] = widgets
+        if heading.state is StatusState.RUNNING:
+            selected = [_sample(child, style, animation_step) for child in widgets]
+            remaining = self._aggregate_eta(selected)
+        return _GroupFrame(
+            heading, selected, remaining, render_eta(remaining, style.eta)
         )
-        return render_eta(remaining, style.eta)
 
-    def _aggregate_eta(self, widgets: list[Widget]) -> Optional[float]:
+    def _aggregate_eta(self, widgets: Sequence[FrameChild]) -> Optional[float]:
         children = _stateful_children(widgets)
         if children and all(state not in UNFINISHED for _, state in children):
             return 0
@@ -278,6 +273,49 @@ class GroupAny(_AggregateGroup):
     _require_all = False
 
 
+@dataclass(frozen=True)
+class _GroupFrame:
+    """A selected subtree used for one occurrence in a single draw."""
+
+    heading: _StatusRow
+    widgets: Sequence[FrameChild]
+    remaining: Optional[float] = None
+    eta: str = ""
+
+    @property
+    def state(self) -> StatusState:
+        return self.heading.state
+
+    def eta_seconds(self) -> Optional[float]:
+        return self.remaining
+
+    def view(
+        self,
+        columns: int,
+        style: Style,
+        *,
+        animation_step: Optional[int] = None,
+    ) -> list[str]:
+        lines = [self.heading.render(columns, style, self.eta)]
+        tree_columns = cell_width(style.tree.branch.render())
+        child_columns = max(0, columns - tree_columns)
+
+        visible_children = view_children(
+            self.widgets, child_columns, style, animation_step
+        )
+
+        for index, child_lines in enumerate(visible_children):
+            is_last = index == len(visible_children) - 1
+            first_prefix = style.tree.last if is_last else style.tree.branch
+            next_prefix = style.tree.indent if is_last else style.tree.continuation
+
+            for child_index, line in enumerate(child_lines):
+                prefix = first_prefix if child_index == 0 else next_prefix
+                lines.append(_prefixed_line(prefix, line, columns, style))
+
+        return lines
+
+
 def _outcome(states: list[StatusState], *, require_all: bool) -> StatusState:
     """Decide the group outcome without calling child code or changing state."""
     if not states:
@@ -317,7 +355,18 @@ def _prefixed_line(
     return prefix_text
 
 
-def _stateful_children(widgets: list[Widget]) -> list[tuple[Widget, StatusState]]:
+def _sample(widget: Widget, style: Style, step: Optional[int]) -> FrameChild:
+    """Share built-in observations. Subclasses keep their view and ETA hooks."""
+    if type(widget) is Progress:
+        return widget._row(style, step)
+    if type(widget) is GroupAll or type(widget) is GroupAny:
+        return widget._frame(style, step)
+    return widget
+
+
+def _stateful_children(
+    widgets: Sequence[FrameChild],
+) -> list[tuple[FrameChild, StatusState]]:
     return [
         (widget, state)
         for widget in widgets
@@ -325,7 +374,9 @@ def _stateful_children(widgets: list[Widget]) -> list[tuple[Widget, StatusState]
     ]
 
 
-def _eta_for(widget: Widget) -> Optional[float]:
+def _eta_for(widget: FrameChild) -> Optional[float]:
+    if isinstance(widget, ProgressRow):
+        return widget.remaining
     eta_seconds = getattr(widget, "eta_seconds", None)
     if not callable(eta_seconds):
         return None
