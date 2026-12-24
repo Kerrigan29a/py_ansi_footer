@@ -243,6 +243,46 @@ one lock. The row and parent group use the same rule to select the estimate.
 Redrawing leaves the supplied value unchanged. The application controls
 when to collect samples and when to resume automatic estimation.
 
+### Estimating time outside the renderer
+
+The [estimators](src/ansi_footer/estimators.py) use cumulative counts
+and an injectable monotonic clock. The application owns the estimator
+and serializes reports from workers. Only the resulting seconds cross
+the widget boundary. Redrawing a row, querying a parent and resizing a
+terminal cannot add samples. This also lets a recorded run exercise the
+same models without a terminal or a background thread.
+
+The [rate comparison](examples/estimators.py) measures one counter.
+Changing its units from files to [known weights](examples/custom_eta.py)
+reuses the same calculation. The moving window retains points near its
+left edge for interpolation and merges dense reports to bound memory.
+It tracks the last increase separately so reporting the same count
+cannot keep an expired burst in the window.
+Exponential smoothing weights an interval by its duration so splitting
+a constant-rate interval into smaller reports preserves its effect.
+
+The experimental mean-reverting estimator uses the rate model from
+[Probabilistic Progress Bars](https://people.tuebingen.mpg.de/mkiefel/projects/mlprogressbar/files/paper.pdf)
+by Kiefel, Schuler and Hennig. The application chooses how long a speed
+change tends to last. The estimator learns the usual rate in constant
+space. The first and latest samples each carry half weight. Each adjacent
+pair contributes its midpoint with weight `tanh(dt / (2 * time_scale))`.
+
+At a horizon of `t` seconds, the forecast rate is
+`mean + (latest - mean) * exp(-t / time_scale)`. Newton's method finds
+when the integral of that rate reaches the remaining count. This gives
+a single ETA without computing a distribution of completion times.
+It can predict recovery even during a permanent slowdown. The default
+ETA in `Progress` still uses the average since the task started.
+
+The [file verifier](examples/linear_eta.py) needs two counters because
+the cost of opening files and the cost of reading bytes are both
+unknown. Five running sums fit the two costs by least squares. Integer
+nanoseconds keep nearly equal sizes from losing precision when products
+are subtracted. If one cost would be negative, the model fixes it at
+zero and fits the other cost alone. Proportional inputs leave both
+costs indistinguishable and the ETA unknown.
+
 A download can reach its byte count and then fail verification. Reaching
 the total therefore leaves the state unchanged. Recording the
 [outcome](src/ansi_footer/widgets/_state.py) freezes elapsed time, preserves

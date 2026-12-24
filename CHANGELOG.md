@@ -5,6 +5,17 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Estimate remaining time independently of a terminal with
+  `ansi_footer.estimators`. Choose an overall rate, a moving window, an
+  exponential moving average, an experimental mean-reverting rate or a
+  linear combination of two costs.
+  Run `python examples/estimators.py` to compare the rate models.
+- `python examples/linear_eta.py` estimates verification time from both file
+  count and byte size while the bar reports files per second.
+  [#19](https://github.com/Kerrigan29a/py_ansi_footer/issues/19)
+
 ## [0.7.0rc1] - 2026-12-24
 
 This release candidate is available on GitHub only.

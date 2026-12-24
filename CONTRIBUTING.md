@@ -57,6 +57,42 @@ To try an unreleased change in another project, activate that project's
 environment and run `python -m pip install -e /path/to/py_ansi_footer`.
 Switch back to a PyPI release when the change ships.
 
+## Comparing ETA models
+
+Run `make compare-eta` or `python scripts/compare_estimators.py` to
+replay eleven workloads with a simulated clock. No downloads or sleeps are
+required. Each cell shows two percentages of the total run time.
+
+- **Error** is the mean absolute difference between the predicted and
+  actual finish times.
+- **Shift** is the mean absolute change in predicted finish time between
+  consecutive reports. A perfect countdown has zero shift.
+
+Lower values are better. The report count shows how many updates have
+predictions from every applicable model. The comparison skips warm-up
+and completion, weights reports equally and marks missing inputs with
+`-`. The synthetic scenarios use a ten-second window, a three-second
+exponential half-life and a 30-second time scale for mean reversion.
+
+Compare **Rate drop** with **Recovery**. Both transfers have 1,400 units
+and slow from 50 to 10 units per second after 20 seconds. At 28 seconds
+every model still sees the same history in both runs. One transfer stays
+slow and takes another 32 seconds. The other recovers in ten seconds.
+
+The [recorded samples](scripts/eta_samples.csv) come from one macOS x86-64
+run on CPython 3.14.11. The workload read 154 top-level standard library
+`.py` files in filename order, seven per batch. One pass verified SHA-256
+digests against precomputed values. Another read and compressed each file
+with `zlib.compress`. Each row records batch bytes and the two durations
+in nanoseconds. The window, half-life and reversion time scale are 10, 3
+and 30 ms for verification, 50, 15 and 150 ms for compression.
+
+To compare another workload, add a case to
+[`scenarios()`](scripts/compare_estimators.py). Supply elapsed seconds,
+completed items and optional size **per batch**. The replay accumulates
+the counts before calling each estimator. The scenario's scale factor
+multiplies all three durations.
+
 ## Documentation
 
 Sphinx reads the same Markdown files that GitHub displays. Each PyPI release

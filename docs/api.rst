@@ -83,3 +83,8 @@ Text and styles
 .. autoclass:: TreeStyle
 
 .. autoclass:: EtaStyle
+
+Remaining time estimators
+-------------------------
+
+.. automodule:: ansi_footer.estimators

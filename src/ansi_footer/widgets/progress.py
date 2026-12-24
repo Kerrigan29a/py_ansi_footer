@@ -3,10 +3,10 @@
 
 """Track counts, elapsed time and estimates for a single task."""
 
-from math import isfinite
 from typing import Literal, Optional, Union
 
 from ansi_footer._validation import (
+    finite_ratio,
     require_non_negative_int,
     require_positive_int,
     validate_eta_seconds,
@@ -26,17 +26,6 @@ def _validate_eta(value: object) -> _Eta:
     return validate_eta_seconds(value)
 
 
-def _ratio(count: int, divisor: Optional[float]) -> Optional[float]:
-    if divisor is None or divisor <= 0:
-        return None
-    try:
-        value = count / divisor
-    except OverflowError:
-        # Integer counters can exceed the range of floating-point estimates.
-        return None
-    return value if isfinite(value) else None
-
-
 def _estimates(
     current: int,
     total: Optional[int],
@@ -48,12 +37,12 @@ def _estimates(
     if elapsed is None:
         return None, None
     processed = current - initial
-    rate = _ratio(processed, elapsed) if processed > 0 else None
+    rate = finite_ratio(processed, elapsed) if processed > 0 else None
     if current == total:
         return rate, 0
     if eta != "auto":
         return rate, eta
-    return rate, _ratio(total - current, rate) if total is not None else None
+    return rate, finite_ratio(total - current, rate) if total is not None else None
 
 
 def _format_rate(rate: Optional[float], unit: str, *, scale_bytes: bool) -> str:

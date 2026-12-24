@@ -10,17 +10,32 @@ from typing import Optional
 
 def validate_eta_seconds(value: object) -> Optional[float]:
     """Normalize an application estimate before displaying or aggregating it."""
-    if value is None:
-        return None
+    return None if value is None else require_seconds(value, "eta_seconds")
+
+
+def require_seconds(value: object, name: str) -> float:
+    """Convert a nonnegative duration to finite seconds."""
     if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError("eta_seconds must be a real number or None")
+        raise TypeError(f"{name} must be a real number")
     try:
         seconds = float(value)
     except OverflowError as error:
-        raise ValueError("eta_seconds exceeds the floating-point range") from error
+        raise ValueError(f"{name} exceeds the floating-point range") from error
     if not isfinite(seconds) or seconds < 0:
-        raise ValueError("eta_seconds must be finite and nonnegative")
+        raise ValueError(f"{name} must be finite and nonnegative")
     return seconds
+
+
+def finite_ratio(amount: float, divisor: Optional[float]) -> Optional[float]:
+    """Leave a rate or duration unknown when the quotient cannot be represented."""
+    if divisor is None or divisor <= 0:
+        return None
+    try:
+        value = amount / divisor
+    except OverflowError:
+        # Integer counters can exceed the range of floating-point estimates.
+        return None
+    return value if isfinite(value) else None
 
 
 def require_int(value: object, name: str) -> int:

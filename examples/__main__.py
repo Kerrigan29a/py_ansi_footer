@@ -8,9 +8,11 @@ import bouncing
 import compact_tree
 import custom_eta
 import dynamic_pipeline
+import estimators
 import group
 import group_all
 import group_any
+import linear_eta
 import outcomes
 import progress
 import rate
@@ -36,7 +38,9 @@ def main() -> None:
         group_any,
         unknown_total,
         rate,
+        estimators,
         custom_eta,
+        linear_eta,
         outcomes,
         bouncing,
         compact_tree,

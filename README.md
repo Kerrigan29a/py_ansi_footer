@@ -94,8 +94,12 @@ The remaining examples explore timing, layout and background work.
 - `python examples/unknown_total.py` turns a count into a bar when a
   manifest arrives.
 - `python examples/rate.py` compares the average speed of two transfers.
+- `python examples/estimators.py` compares four ETAs when the same
+  transfer slows down halfway through.
 - `python examples/custom_eta.py` compares estimates based on file count
   and file size while both rows display files per second.
+- `python examples/linear_eta.py` estimates verification time from the
+  number of files and their combined size.
 - `python examples/outcomes.py` moves failed files into the verified
   subtotal when a retry succeeds.
 - `python examples/compact_tree.py` shows how a tree fits a short terminal.
@@ -268,6 +272,35 @@ number supplies the estimate, even before the total is known. Pass `None`
 to show an unknown ETA. Each value stays fixed across refreshes until the
 next count update. Omitting the argument or passing `"auto"` restores the
 average-rate estimate. Percentages and speed still use the visible count.
+
+#### Choosing an estimator
+
+The default ETA uses the average rate since `start()`. To try another
+model, import it from `ansi_footer.estimators`. Create one instance when
+work begins and feed it cumulative counts as work completes.
+
+| Estimator | When to try it |
+| --- | --- |
+| `AverageRateEstimator` | Work has a known weight. Report bytes or cost units while the bar counts files. |
+| `MovingAverageEstimator` | A sustained speed change makes old measurements misleading. Set `window` in seconds. |
+| `ExponentialMovingAverageEstimator` | Speed changes gradually. Set `half_life` in seconds to control how quickly old rates lose weight. |
+| `MeanRevertingRateEstimator` | Speed dips or spikes temporarily. Set `time_scale` in seconds to control how quickly the forecast returns to the usual rate. Experimental. |
+| `LinearCostEstimator` | Both opening a file and reading its contents take time. Supply file and byte counts together. |
+
+```python
+from ansi_footer import Progress
+from ansi_footer.estimators import MovingAverageEstimator
+
+bar = Progress(label="Download", total=100, unit="MiB").start()
+estimate = MovingAverageEstimator(total=100, window=10)
+
+def report(mib_done: int) -> None:
+    bar.update(mib_done, eta_seconds=estimate.update(mib_done))
+```
+
+Call `report` from the code that receives the data. A supplied ETA stays
+fixed between reports. The automatic ETA can change as time passes.
+All estimators also work without a footer.
 
 ### Subtotals
 

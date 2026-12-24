@@ -9,6 +9,7 @@ from docutils import nodes
 from sphinx.addnodes import pending_xref
 
 import ansi_footer
+from ansi_footer import estimators
 
 project = "ansi-footer"
 extensions = ["sphinx.ext.autodoc", "sphinx.ext.autosectionlabel", "myst_parser"]
@@ -21,6 +22,7 @@ nitpicky = True
 # Signature annotations without pages in the public API.
 nitpick_ignore = [
     ("py:class", "ansi_footer._widget.WidgetT"),
+    ("py:class", "collections.abc.Callable"),
     ("py:class", "collections.abc.Mapping"),
     ("py:class", "Self"),
 ]
@@ -66,7 +68,7 @@ def _link_repository_files(app, tree):
             ref["refdomain"] = "std"
             ref["reftype"] = "ref"
         elif (
-            target.startswith(("src/", "tests/", ".github/"))
+            target.startswith(("src/", "tests/", "scripts/", ".github/"))
             and (root / target).is_file()
         ):
             url = f"https://github.com/Kerrigan29a/py_ansi_footer/blob/main/{target}"
@@ -81,10 +83,13 @@ def _link_guide(app, tree):
         text = code.astext()
         if text.startswith("python examples/") and text.endswith(".py"):
             domain, role, target = "std", "ref", text.removeprefix("python ")
-        elif text in ansi_footer.__all__ and isinstance(
-            code.parent.parent, nodes.entry
-        ):
-            domain, role, target = "py", "obj", f"ansi_footer.{text}"
+        elif isinstance(code.parent.parent, nodes.entry):
+            if text in ansi_footer.__all__:
+                domain, role, target = "py", "obj", f"ansi_footer.{text}"
+            elif text in estimators.__all__:
+                domain, role, target = "py", "obj", f"ansi_footer.estimators.{text}"
+            else:
+                continue
         else:
             continue
         link = pending_xref(

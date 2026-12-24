@@ -3,7 +3,7 @@ VENV_PYTHON := .venv/bin/python
 EXAMPLE ?= __main__
 STYLE ?= auto
 
-.PHONY: check setup format lint test demo docs build check-release clean clean-all cleanall
+.PHONY: check setup format lint test demo compare-eta docs build check-release clean clean-all cleanall
 
 check: setup
 	$(VENV_PYTHON) scripts/verify.py
@@ -30,6 +30,9 @@ test: setup
 # make demo EXAMPLE=subtotals STYLE=dark
 demo: setup
 	$(VENV_PYTHON) "examples/$(EXAMPLE).py" --style "$(STYLE)"
+
+compare-eta: setup
+	$(VENV_PYTHON) scripts/compare_estimators.py
 
 docs: setup
 	$(VENV_PYTHON) -m ty check docs/conf.py
