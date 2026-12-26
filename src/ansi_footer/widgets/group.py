@@ -365,12 +365,24 @@ def _prefixed_line(
 
 
 def _sample(widget: Widget, style: Style, step: Optional[int]) -> FrameChild:
-    """Share built-in observations. Subclasses keep their view and ETA hooks."""
-    if type(widget) is Progress:
+    """Share one observation between a child row and its parent headings."""
+    if isinstance(widget, Progress) and _uses_builtin_frame(widget, Progress):
         return widget._row(style, step)
-    if type(widget) is GroupAll or type(widget) is GroupAny:
+    if isinstance(widget, _AggregateGroup) and _uses_builtin_frame(
+        widget, _AggregateGroup
+    ):
         return widget._frame(style, step)
     return widget
+
+
+def _uses_builtin_frame(widget: Widget, base: type[Widget]) -> bool:
+    """Check for overrides without invoking any child properties."""
+    if type(widget) in (Progress, GroupAll, GroupAny):
+        return True
+    return all(
+        getattr_static(widget, name, _MISSING) is getattr_static(base, name)
+        for name in ("view", "state", "eta_seconds")
+    )
 
 
 def _read_optional(widget: FrameChild, name: str) -> object:

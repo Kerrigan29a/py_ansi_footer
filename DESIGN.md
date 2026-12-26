@@ -234,6 +234,9 @@ each [`Slot`](src/ansi_footer/widgets/slot.py) and reads child states and
 estimates. Each nested aggregate supplies its selected children and
 estimate to the same draw. A built-in progress row supplies both numeric
 seconds and the formatted cells, even when the row hides its ETA.
+Subclasses share this sample while they inherit `view()`, `state` and
+`eta_seconds()`. A snapshot would bypass an override of any of these,
+so the parent observes a customized widget through its public interface.
 
 Suppose a worker replaces download A with B while the group is computing
 A's estimate. The current frame still draws A. The next frame can show B.

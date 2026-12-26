@@ -15,6 +15,7 @@ from ansi_footer import (
     GroupEtaMode,
     Progress,
     Segment,
+    StatusState,
 )
 from ansi_footer.segment import cell_width
 
@@ -24,17 +25,53 @@ STYLE = ASCIIStyle()
 
 class ProgressEtaTests(TestCase):
     def test_nested_headings_and_bar_use_one_elapsed_sample(self) -> None:
-        outer = GroupAll("Outer", eta_mode=GroupEtaMode.PARALLEL).start()
-        inner = outer.add(GroupAny("Inner", eta_mode=GroupEtaMode.PARALLEL)).start()
-        bar = inner.add(Progress(total=10)).start()
-        bar.advance(5)
-        with patch.object(bar._elapsed, "elapsed_seconds", side_effect=[2, 7]) as clock:
-            for seconds in (2, 7):
-                rows = outer.view(80, STYLE)
-                self.assertEqual(len(rows), 3)
-                for row in rows:
-                    self.assertTrue(row.endswith(f"(ETA 00:00:0{seconds})"), row)
-            self.assertEqual(clock.call_count, 2)
+        class Mirrors(GroupAny):
+            pass
+
+        class Download(Progress):
+            pass
+
+        for group_type, bar_type in (
+            (GroupAny, Progress),
+            (Mirrors, Progress),
+            (GroupAny, Download),
+        ):
+            with self.subTest(group=group_type, bar=bar_type):
+                root = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL).start()
+                inner = root.add(
+                    group_type("Mirrors", eta_mode=GroupEtaMode.PARALLEL)
+                ).start()
+                bar = inner.add(bar_type(total=10)).start()
+                bar.advance(5)
+                with patch.object(
+                    bar._elapsed, "elapsed_seconds", side_effect=[2, 7]
+                ) as clock:
+                    first = root.view(80, STYLE)
+                    second = root.view(80, STYLE)
+                self.assertEqual(clock.call_count, 2)
+                for rows, seconds in ((first, 2), (second, 7)):
+                    self.assertEqual(len(rows), 3)
+                    for row in rows:
+                        self.assertTrue(row.endswith(f"(ETA 00:00:0{seconds})"), row)
+
+    def test_child_overrides_control_what_the_parent_observes(self) -> None:
+        class CustomState(Progress):
+            @property
+            def state(self) -> StatusState:
+                return StatusState.PENDING
+
+        class CustomEstimate(Progress):
+            def eta_seconds(self) -> float:
+                return 3
+
+        group = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL).start()
+        group.add(CustomState(total=10)).start().advance(eta_seconds=90)
+        group.add(CustomEstimate(total=10)).start().advance(eta_seconds=60)
+        self.assertEqual(group.eta_seconds(), 3)
+        heading, first, second = group.view(80, STYLE)
+        self.assertTrue(heading.endswith("(ETA 00:00:03)"))
+        self.assertTrue(first.endswith("(ETA 00:01:30)"))
+        self.assertTrue(second.endswith("(ETA 00:01:00)"))
 
     def test_row_and_group_share_the_estimate_without_changing_the_rate(self) -> None:
         with patch(CLOCK, return_value=0) as clock:

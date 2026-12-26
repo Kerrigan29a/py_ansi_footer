@@ -11,6 +11,8 @@ During the 0.x series, minor releases can include breaking changes.
   dimensions no longer erases rows that may contain application output.
 - Groups report errors from child properties instead of silently omitting
   their states or estimates. A failed state lookup leaves the group open.
+- Subclasses that inherit the built-in group or progress behavior now
+  share one ETA sample with their parent headings on each draw.
 
 ## [0.8.0] - 2026-12-24
 
