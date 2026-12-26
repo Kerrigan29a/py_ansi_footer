@@ -1952,6 +1952,28 @@ class GroupTests(TestCase):
 
         self.assertIs(group.state, StatusState.SUCCESS)
 
+    def test_unreadable_state_cannot_turn_a_partial_result_into_success(self) -> None:
+        class Check(SpyWidget):
+            reads = 0
+
+            @property
+            def state(self) -> StatusState:
+                self.reads += 1
+                if self.reads == 1:
+                    raise AttributeError("result unavailable")
+                return StatusState.FAILURE
+
+        group = GroupAll("Tests").start()
+        group.add(Status("Passed")).finish_as_success()
+        child = group.add(Check(["Waiting for result"]))
+        with self.assertRaisesRegex(AttributeError, "result unavailable"):
+            group.finish()
+        self.assertEqual(child.reads, 1)
+        self.assertIs(group.state, StatusState.RUNNING)
+
+        group.finish()
+        self.assertIs(group.state, StatusState.FAILURE)
+
     def test_zero_line_stateful_child_participates_in_group_policy(self) -> None:
         group = GroupAll("Tasks", show_elapsed=False)
         group.add(ExternalStatefulWidget([], StatusState.SUCCESS))
@@ -2390,6 +2412,22 @@ class GroupTests(TestCase):
 
         with self.assertRaises(TypeError):
             group.eta_seconds()
+
+    def test_unreadable_eta_provider_is_not_an_absent_provider(self) -> None:
+        class Download(SpyWidget):
+            state = StatusState.RUNNING
+
+            @property
+            def eta_seconds(self) -> Callable[[], int]:
+                raise AttributeError("estimator unavailable")
+
+        group = GroupAny("Mirrors", eta_mode=GroupEtaMode.PARALLEL).start()
+        group.add(EtaSpyWidget([], 3))
+        group.add(Download([]))
+        with self.assertRaisesRegex(AttributeError, "estimator unavailable"):
+            group.eta_seconds()
+        with self.assertRaisesRegex(AttributeError, "estimator unavailable"):
+            group.view(60, DEFAULT_STYLE)
 
     def test_group_eta_rejects_invalid_numeric_values(self) -> None:
         for eta_seconds in (-1.0, float("nan"), float("inf"), float("-inf")):

@@ -9,6 +9,8 @@ During the 0.x series, minor releases can include breaking changes.
 
 - Retrying a failed terminal cleanup after a resize or loss of terminal
   dimensions no longer erases rows that may contain application output.
+- Groups report errors from child properties instead of silently omitting
+  their states or estimates. A failed state lookup leaves the group open.
 
 ## [0.8.0] - 2026-12-24
 

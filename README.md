@@ -460,7 +460,10 @@ To participate in an aggregate group, expose a `state` property returning a
 `StatusState`. An optional `eta_seconds()` method can return a finite,
 non-negative real number or `None`. Booleans and non-real values raise
 `TypeError`. Negative or non-finite estimates raise `ValueError`. Keep both
-observations free of side effects. Group completion reads only states.
+observations free of side effects. Return `None` for an unknown estimate.
+If a declared property or method raises, the group propagates the error.
+Group completion reads only states. A failed state lookup leaves the
+group open so you can retry `finish()`.
 During `finish()`, a child can read its parent's state. Re-entering other
 operations on that group from the same thread raises `RuntimeError`.
 Other threads can render and read estimates while the outcome is being

@@ -6,6 +6,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
+from inspect import getattr_static
 from threading import RLock, get_ident
 from typing import Optional, TypeVar
 
@@ -21,6 +22,7 @@ from ansi_footer.widgets.progress import Progress
 from ansi_footer.widgets.status import Status, _StatusRow
 
 _GroupT = TypeVar("_GroupT", bound="_GroupBase")
+_MISSING = object()
 
 
 class GroupEtaMode(Enum):
@@ -180,7 +182,8 @@ class _AggregateGroup(_GroupBase):
         and current slot occupants. If the success condition fails, a failure
         takes precedence over interruption. Raise `RuntimeError` when no
         child participates, a participant is pending or running, or the
-        group is closed.
+        group is closed. If reading a child's state raises, the error
+        propagates and the group stays open for a later attempt.
         """
         with self._lock:
             self._require_open()
@@ -201,6 +204,7 @@ class _AggregateGroup(_GroupBase):
         With parallel estimates enabled, the value is zero once all
         participants finish and `None` after the group closes.
         Custom estimates must be finite, non-negative real numbers or `None`.
+        Errors reading a child's state or estimate propagate to the caller.
         """
         with self._lock:
             self._require_not_finishing(read_only=True)
@@ -369,20 +373,31 @@ def _sample(widget: Widget, style: Style, step: Optional[int]) -> FrameChild:
     return widget
 
 
+def _read_optional(widget: FrameChild, name: str) -> object:
+    """Distinguish a missing attribute from a failing property without reading it twice."""
+    try:
+        return getattr(widget, name)
+    except AttributeError:
+        if getattr_static(widget, name, _MISSING) is _MISSING:
+            return None
+        raise
+
+
 def _stateful_children(
     widgets: Sequence[FrameChild],
 ) -> list[tuple[FrameChild, StatusState]]:
-    return [
-        (widget, state)
-        for widget in widgets
-        if isinstance(state := getattr(widget, "state", None), StatusState)
-    ]
+    children = []
+    for widget in widgets:
+        state = _read_optional(widget, "state")
+        if isinstance(state, StatusState):
+            children.append((widget, state))
+    return children
 
 
 def _eta_for(widget: FrameChild) -> Optional[float]:
     if isinstance(widget, ProgressRow):
         return widget.remaining
-    eta_seconds = getattr(widget, "eta_seconds", None)
+    eta_seconds = _read_optional(widget, "eta_seconds")
     if not callable(eta_seconds):
         return None
     return validate_eta_seconds(eta_seconds())
