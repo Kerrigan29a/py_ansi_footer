@@ -27,7 +27,11 @@ _MIN_NORMAL_OUTPUT_LINES = 2
 
 @dataclass(frozen=True)
 class FrameUpdate:
-    """A reservation followed by painting, with the last safe row at each step."""
+    """Reserve rows, then paint. Each bottom is the last ordinary output row.
+
+    Until the terminal accepts the reservation, recovery can only rely on
+    `old_bottom`. After that it can also erase the newly reserved rows.
+    """
 
     reserve: str
     paint: str
@@ -99,28 +103,24 @@ def plan_update(
         lines, previous if same_layout else [], bottom=bottom, columns=size.columns
     )
     reserve = ""
-    prefix = BEGIN_UPDATE
     if growth > 0:
-        if resized:
-            prefix += RESET_SCROLL_REGION + cursor_to(size.lines)
-        reserve = (
-            prefix + "\n" * (growth + 1) + scroll_region(1, bottom) + cursor_to(bottom)
-        )
-        prefix = ""
-
-    if growth < 0:
-        prefix += scroll_region(1, bottom)
-        prefix += "".join(
+        # Start synchronization before scrolling, even on a split write.
+        anchor = RESET_SCROLL_REGION + cursor_to(size.lines) if resized else ""
+        reserve = BEGIN_UPDATE + anchor + "\n" * (growth + 1)
+        reserve += scroll_region(1, bottom) + cursor_to(bottom)
+        paint = SAVE_CURSOR + rows + RESTORE_CURSOR
+    elif growth < 0:
+        vacated = "".join(
             cursor_to(row) + CLEAR_TO_LINE_END
             for row in range(old_bottom + 1, bottom + 1)
         )
-        cursor = cursor_to(bottom)
+        paint = (
+            BEGIN_UPDATE + scroll_region(1, bottom) + vacated + rows + cursor_to(bottom)
+        )
     else:
-        prefix += SAVE_CURSOR
-        if not growth and not same_layout:
-            prefix += scroll_region(1, bottom)
-        cursor = RESTORE_CURSOR
-    return FrameUpdate(reserve, prefix + rows + cursor + END_UPDATE, old_bottom, bottom)
+        margins = "" if same_layout else scroll_region(1, bottom)
+        paint = BEGIN_UPDATE + SAVE_CURSOR + margins + rows + RESTORE_CURSOR
+    return FrameUpdate(reserve, paint + END_UPDATE, old_bottom, bottom)
 
 
 def release_commands(bottom: Optional[int]) -> str:
