@@ -69,8 +69,8 @@ def auto_refresh(
                     raise RuntimeError("another footer already owns this terminal")
                 stack.callback(_console_owner.release)
                 footer._flush()
-                stack.callback(setattr, footer, "_writer", footer._writer)
-                footer._writer = WindowsConsoleWriter(footer._stream)
+                writer = WindowsConsoleWriter(footer._stream)
+                stack.enter_context(footer._use_writer(writer))
             elif os.name == "posix" and hasattr(os, "openpty"):
                 from ansi_footer._relay import routed_output
 

@@ -250,8 +250,12 @@ def _partial_setup() -> None:
             except PresentationError as error:
                 assert "second descriptor" in str(error)
         assert (os.ttyname(1), os.ttyname(2)) == before
+        label = footer.add(Text("BEFORE RETRY", show_elapsed=False))
+        footer.render()
         with auto_refresh(footer):
             print("REUSED")
+        label.update("AFTER RETRY")
+        footer.render()
 
 
 def _flush_failure() -> None:
@@ -382,7 +386,9 @@ class RelayTests(TestCase):
         self.assertEqual(self.run_app("lifecycle"), b"BUFFERED\r\nRESTORED\r\n" * 3)
 
     def test_partial_setup_failure_restores_descriptors_and_ownership(self) -> None:
-        self.assertEqual(self.run_app("setup"), b"REUSED\r\n")
+        before, after = self.run_app("setup").split(b"REUSED\r\n")
+        self.assertIn(b"BEFORE RETRY", before)
+        self.assertIn(b"AFTER RETRY", after)
 
     def test_flush_failure_cannot_mask_an_application_error_or_ctrl_c(self) -> None:
         self.assertEqual(self.run_app("flush"), b"RESTORED\r\n")

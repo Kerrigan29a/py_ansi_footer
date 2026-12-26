@@ -5,6 +5,8 @@
 
 import os
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from threading import Lock
 from types import TracebackType
 from typing import Callable, Literal, NamedTuple, Optional, TextIO, TypeVar, Union
@@ -20,12 +22,12 @@ from ansi_footer._frame import (
 )
 from ansi_footer._terminal_io import (
     StreamWriter,
+    TerminalWriter,
     _stream_is_terminal,
     flush_terminal,
     write_terminal,
 )
 from ansi_footer._widget import Widget, WidgetT
-from ansi_footer._windows_console import WindowsConsoleWriter
 from ansi_footer.style import DEFAULT_STYLE, Style
 from ansi_footer.widgets._layout import snapshot_children, view_children
 
@@ -69,9 +71,7 @@ class Footer:
         layout: Optional[Callable[[int, Optional[int]], Optional[Widget]]] = None,
     ) -> None:
         self._stream = stream if stream is not None else sys.stdout
-        self._writer: Union[StreamWriter, WindowsConsoleWriter] = StreamWriter(
-            self._stream
-        )
+        self._writer: TerminalWriter = StreamWriter(self._stream)
         self._final_output_due = not clear_on_exit
         self._style = style
         self._layout = layout
@@ -268,6 +268,16 @@ class Footer:
         self._pending_cleanup = "flush"
         self._flush()
         self._pending_cleanup = None
+
+    @contextmanager
+    def _use_writer(self, writer: TerminalWriter) -> Generator[None, None, None]:
+        """Route frames through a temporary writer for the duration of auto_refresh."""
+        original = self._writer
+        try:
+            self._writer = writer
+            yield
+        finally:
+            self._writer = original
 
     def _write(self, text: str) -> None:
         write_terminal(self._writer, text)

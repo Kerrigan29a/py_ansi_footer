@@ -170,8 +170,7 @@ def _connect(footer: Footer, target: int, stack: ExitStack) -> Callable[[], None
                 closefd=False,
             )
         )
-        stack.callback(setattr, footer, "_writer", footer._writer)
-        footer._writer = StreamWriter(writer)
+        stack.enter_context(footer._use_writer(StreamWriter(writer)))
 
     # On exit, restore the standard descriptors first. Keep both ends of the
     # PTY open until the reader has delivered the last bytes already written.

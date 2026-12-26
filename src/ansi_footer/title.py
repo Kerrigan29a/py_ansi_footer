@@ -6,11 +6,12 @@
 import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import Optional, TextIO, Union
+from typing import Optional, TextIO
 
 from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._terminal_io import (
     StreamWriter,
+    TerminalWriter,
     _fileno,
     _stream_is_terminal,
     flush_terminal,
@@ -43,7 +44,7 @@ def window_title(
         ''
     """
     output = stream if stream is not None else sys.stdout
-    writer: Union[StreamWriter, WindowsConsoleWriter, None]
+    writer: Optional[TerminalWriter]
     if not _stream_is_terminal(output):
         writer = None
     elif sys.platform == "win32" and _fileno(output) is not None:

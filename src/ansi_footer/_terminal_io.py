@@ -81,9 +81,10 @@ class StreamWriter:
             self._stream.flush()
 
 
-def write_terminal(
-    writer: Union[StreamWriter, WindowsConsoleWriter], text: str
-) -> None:
+TerminalWriter = Union[StreamWriter, WindowsConsoleWriter]
+
+
+def write_terminal(writer: TerminalWriter, text: str) -> None:
     """Report a failed terminal write without masking interrupts."""
     try:
         writer.write(text)
@@ -91,7 +92,7 @@ def write_terminal(
         raise PresentationError(f"terminal write failed: {error}") from error
 
 
-def flush_terminal(writer: Union[StreamWriter, WindowsConsoleWriter]) -> None:
+def flush_terminal(writer: TerminalWriter) -> None:
     """Keep flushing separate so a retry never repeats completed output."""
     try:
         writer.flush()
