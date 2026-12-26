@@ -34,11 +34,13 @@ python -m pip install -e ".[dev]"
 python scripts/verify.py
 ```
 
-Ruff and ty target Python 3.9. The test stage checks types with mypy on the
-current interpreter, runs the unit tests and exercises the examples outside
-the checkout. On Windows with Python 3.10 or later, install
-`pywinpty==3.1.2` to run the ConPTY integration test. Only the test host
-uses this package.
+`make lint` runs Ruff and ty targeting Python 3.9. `make test` runs mypy
+on the current interpreter, unit tests, doctests and the examples. The
+examples run outside the checkout. To check Windows-specific types from
+another platform, run `.venv/bin/python -m mypy --platform win32`. To
+exercise a real Windows console, install `pywinpty==3.1.2` on Windows
+with Python 3.10 or later and run the tests there. Only the ConPTY
+integration test needs this package.
 
 Run `make demo` to see the gallery in a terminal. To check marker alignment,
 run `make demo EXAMPLE=bouncing` and resize between 27 and 28 columns
@@ -120,7 +122,8 @@ categories. Explain breaking changes with a short migration example.
 When cutting a release, date its section as `YYYY-MM-DD`, update the
 comparison links and leave **Unreleased** ready for the next change.
 
-To preview the manual locally, run these commands from the repository root.
+Run `make docs` from the repository root to preview the manual. Without
+Make, use a Python environment with the documentation dependencies.
 
 ```console
 python -m pip install -e ".[docs]"
@@ -138,8 +141,26 @@ and docstring examples without requiring the documentation dependencies.
 The [published manual](https://www.javierescalada.es/py_ansi_footer/) tracks
 `main`. On each push to that branch, [CI and Pages](.github/workflows/cd.docs.yml)
 runs the shared checks, then publishes the HTML from that run to GitHub
-Pages. Pull requests, release tags and TestPyPI runs validate the manual
-without deploying it.
+Pages. Pull requests, stable release tags and TestPyPI runs validate the
+manual without deploying it.
+
+### Before pushing or publishing
+
+Check the exact revision before pushing a branch or tag, creating a GitHub
+release or uploading to either package index.
+
+1. Compare the Markdown guides, walkthroughs and docstrings with the code,
+   examples, workflow triggers and version. Check the API index against
+   the public exports of `ansi_footer` and `ansi_footer.estimators`.
+2. Build the manual with `make docs`, inspect the affected pages and run
+   the relevant examples. For layout changes, resize the terminal during
+   `make demo EXAMPLE=compact_tree`. For output changes, check that the log
+   message scrolls above the footer in `make demo EXAMPLE=dynamic_pipeline`.
+3. For a package, verify the README and version in the wheel's `METADATA`
+   and the source archive's `PKG-INFO`. The TestPyPI workflow adds a
+   development suffix to the version.
+
+Fix any discrepancies and repeat the affected checks before sharing.
 
 ## CI and publishing
 
@@ -177,8 +198,8 @@ select **Run workflow**, choose `main` and start the run. The workflow must
 be on the default branch for this button to appear.
 
 The build appends `.devN` to the version in the runner's checkout, where
-`N` is the workflow run number. For example, run 14 for `0.5.0` builds
-`0.5.0.dev14`. A new run gets a new number. Re-running a failed job keeps
+`N` is the workflow run number. For example, run 14 for `0.8.0` would build
+`0.8.0.dev14`. A new run gets a new number. Re-running a failed job keeps
 the original number. This leaves the repository version and tags untouched.
 
 After CI passes and the upload succeeds, check the
@@ -189,23 +210,40 @@ from TestPyPI.
 
 ```console
 python -m pip install "wcwidth>=0.8.2,<1"
-python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: "ansi-footer==0.5.0.dev14"
+python -m pip install --index-url https://test.pypi.org/simple/ --no-deps --only-binary=:all: "ansi-footer==0.8.0.dev14"
 python -m pip check
 python -c "import ansi_footer; print(ansi_footer.__version__)"
 ```
 
+## Release candidates on GitHub
+
+Freeze features at `X.Y.Zrc1`. Reserve later candidates for fixes and
+defer new features to the next minor release.
+
+1. Set `__version__` in [the package](src/ansi_footer/__init__.py) to
+   `X.Y.ZrcN`, date the changelog entry and run `make check` and `make docs`.
+2. Push the reviewed commit to `main`. Once **CI and Pages** passes,
+   record the commit SHA and download that run's `release-distributions`
+   artifact.
+3. Tag that commit as `vX.Y.ZrcN`. Create a GitHub prerelease for the tag
+   and attach the verified wheel and source archive from the artifact.
+   Test the public wheel URL in a fresh environment.
+
+Candidate tags trigger neither package workflow. Both `make check-release`
+and the PyPI workflow expect a stable `vX.Y.Z` tag.
+
 ## Release on PyPI
 
-1. Set `__version__` in [the package](src/ansi_footer/__init__.py). Use the
-   same version in the tag, prefixed with `v`. Replace `X.Y.Z` below.
-2. Refresh the editable metadata and run the checks with an empty or absent
-   `dist/` directory.
+1. Set `__version__` in [the package](src/ansi_footer/__init__.py) and
+   date the changelog entry. Replace `X.Y.Z` below with the stable version.
+2. Run the checks with an empty or absent `dist/` directory. Make refreshes
+   the editable metadata when the package version changes.
 
    ```console
-   python -m pip install -e ".[dev]"
-   python scripts/check_release_version.py vX.Y.Z --check-installed
-   python scripts/verify.py
-   python scripts/verify_distributions.py
+   make check
+   make docs
+   make check-release TAG=vX.Y.Z
+   make build
    ```
 
 3. Inspect the files that will become public on PyPI. The wheel contains the
@@ -219,11 +257,12 @@ python -c "import ansi_footer; print(ansi_footer.__version__)"
    python -m tarfile -l dist/ansi_footer-X.Y.Z.tar.gz
    ```
 
-4. Commit the changes and get them onto `main`. Once CI passes, tag the
-   tested commit and push only that tag to start publication.
+4. Commit the changes and get them onto `main`. Replace `TESTED_COMMIT`
+   with the SHA from the successful **CI and Pages** run for this version.
+   Push only the release tag to start publication.
 
    ```console
-   git tag -a vX.Y.Z -m "Release X.Y.Z"
+   git tag -a vX.Y.Z TESTED_COMMIT -m "Release X.Y.Z"
    git push origin vX.Y.Z
    ```
 
