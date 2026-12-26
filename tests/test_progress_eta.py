@@ -44,13 +44,12 @@ class ProgressEtaTests(TestCase):
                 ).start()
                 bar = inner.add(bar_type(total=10)).start()
                 bar.advance(5)
-                with patch.object(
-                    bar._elapsed, "elapsed_seconds", side_effect=[2, 7]
-                ) as clock:
-                    first = root.view(80, STYLE)
-                    second = root.view(80, STYLE)
-                self.assertEqual(clock.call_count, 2)
-                for rows, seconds in ((first, 2), (second, 7)):
+                for seconds in (2, 7):
+                    with patch.object(
+                        bar._elapsed, "elapsed_seconds", return_value=seconds
+                    ) as clock:
+                        rows = root.view(80, STYLE)
+                    clock.assert_called_once_with()
                     self.assertEqual(len(rows), 3)
                     for row in rows:
                         self.assertTrue(row.endswith(f"(ETA 00:00:0{seconds})"), row)
