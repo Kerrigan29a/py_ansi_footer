@@ -387,8 +387,8 @@ start, so rendering itself never consumes keystrokes.
 ## Where to test a change
 
 - [Layout properties](tests/test_properties.py) cover cell budgets, rounding, result counts and changed rows across many inputs.
-- [Widget tests](tests/test_widgets.py) exercise layout, outcomes and concurrent updates.
-- [Concurrency tests](tests/test_widget_concurrency.py) exercise application callbacks during updates and rendering.
+- [Widget tests](tests/test_widgets.py) exercise layout, task states and group outcomes.
+- [Concurrency tests](tests/test_widget_concurrency.py) check lock ordering, membership changes and application callbacks during rendering.
 - [Pending tasks](tests/test_pending.py) check marker colors, activation and queue time.
 - [Progress estimates](tests/test_progress_eta.py) cover supplied durations, unknown estimates and parallel groups.
 - [Activity bar tests](tests/test_bouncing.py) check label alignment across resizes, block motion and final outcomes.

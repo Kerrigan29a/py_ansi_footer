@@ -1,25 +1,161 @@
 # SPDX-FileCopyrightText: Javier Escalada Gómez
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
-"""Check widget updates and observations that invoke application code."""
+"""Check which widget operations must wait and which must remain independent."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from contextlib import contextmanager
+from threading import Event, RLock, current_thread
 from unittest import TestCase
+from unittest.mock import patch
 
 from ansi_footer import (
+    ASCIIStyle,
     DEFAULT_STYLE,
     Group,
     GroupAll,
     GroupEtaMode,
     Progress,
+    Slot,
     Status,
     StatusState,
     Style,
     Text,
 )
+
+
+class _ContendedLock:
+    """Pause the worker inside the real lock until the test tries to enter."""
+
+    def __init__(self, lock: RLock) -> None:
+        self._lock = lock
+        self._caller = current_thread()
+        self.held = Event()
+        self.resume = Event()
+        self.caller_acquired = False
+
+    def __enter__(self) -> None:
+        caller = current_thread() is self._caller
+        if caller:
+            self.resume.set()
+        if not self._lock.acquire(timeout=5):
+            raise TimeoutError("widget lock acquisition timed out")
+        if caller:
+            self.caller_acquired = True
+            return
+        self.held.set()
+        if not self.resume.wait(5):
+            self._lock.release()
+            raise TimeoutError("worker was not released")
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
+class LockOrderTests(TestCase):
+    @contextmanager
+    def run_first(
+        self, widget: Text | Status | Progress, operation: Callable[[], None]
+    ) -> Generator[None, None, None]:
+        """Let the worker acquire the widget lock before the competing call."""
+        lock = _ContendedLock(widget._lock)
+        with patch.object(widget, "_lock", lock), ThreadPoolExecutor(1) as pool:
+            worker = pool.submit(operation)
+            try:
+                self.assertTrue(lock.held.wait(3), "worker skipped the widget lock")
+                yield
+            finally:
+                lock.resume.set()
+                self.assertIsNone(worker.result(5))
+            self.assertTrue(lock.caller_acquired, "caller skipped the widget lock")
+
+    def test_update_linearizes_before_concurrent_view(self) -> None:
+        text = Text("Starting", show_elapsed=False)
+        with self.run_first(text, lambda: text.update("Ready")):
+            self.assertEqual(text.view(80, DEFAULT_STYLE), ["Ready"])
+
+    def test_update_linearizes_before_concurrent_finish(self) -> None:
+        status = Status("Starting", show_elapsed=False)
+        with self.run_first(status, lambda: status.update("Ready")):
+            self.assertIsNone(status.finish_as_success())
+        self.assertIs(status.state, StatusState.SUCCESS)
+        self.assertEqual(status.view(80, DEFAULT_STYLE), ["✓ Ready"])
+
+    def test_finish_linearizes_before_concurrent_advance(self) -> None:
+        progress = Progress(total=10)
+        with self.run_first(progress, progress.finish_as_success):
+            with self.assertRaises(RuntimeError):
+                progress.advance()
+        self.assertEqual(progress.current, 0)
+        self.assertIs(progress.state, StatusState.SUCCESS)
+
+    def test_view_linearizes_between_two_advances(self) -> None:
+        progress = Progress(total=10, show_elapsed=False, show_eta=False)
+        with self.run_first(progress, progress.advance):
+            self.assertEqual(progress.view(20, ASCIIStyle()), ["##............  1/10"])
+        self.assertIsNone(progress.advance())
+        self.assertEqual(progress.current, 2)
+
+
+class _BlockingWidget:
+    def __init__(self, line: str) -> None:
+        self.line = line
+        self.entered = Event()
+        self.release = Event()
+
+    def view(
+        self, columns: int, style: Style, *, animation_step: int | None = None
+    ) -> list[str]:
+        self.entered.set()
+        if not self.release.wait(5):
+            raise TimeoutError("blocking widget was not released")
+        return [self.line]
+
+
+class MembershipTests(TestCase):
+    def test_set_does_not_wait_for_an_in_flight_child_view(self) -> None:
+        slot = Slot()
+        blocking = slot.set(_BlockingWidget("Old"))
+        replacement = Text("New", show_elapsed=False)
+
+        with ThreadPoolExecutor(2) as pool:
+            rendered = pool.submit(slot.view, 80, DEFAULT_STYLE)
+            try:
+                self.assertTrue(blocking.entered.wait(3))
+                replaced = pool.submit(slot.set, replacement)
+                self.assertIs(replaced.result(2), replacement)
+            finally:
+                blocking.release.set()
+            self.assertEqual(rendered.result(2), ["Old"])
+        self.assertEqual(slot.view(80, DEFAULT_STYLE), ["New"])
+
+    def test_group_snapshots_membership_and_views_children_independently(self) -> None:
+        group = Group("Tasks", show_elapsed=False)
+        blocking = group.add(_BlockingWidget("First"))
+        later = group.add(Text("Before", show_elapsed=False))
+        added = Text("New", show_elapsed=False)
+
+        with ThreadPoolExecutor(3) as pool:
+            rendered = pool.submit(group.view, 80, DEFAULT_STYLE)
+            try:
+                self.assertTrue(blocking.entered.wait(3))
+                update = pool.submit(later.update, "After")
+                add = pool.submit(group.add, added)
+                update.result(2)
+                self.assertIs(add.result(2), added)
+            finally:
+                blocking.release.set()
+            first_view = rendered.result(2)
+
+        # Membership was fixed before the first child drew. The later
+        # child's message was still live when that view started.
+        self.assertEqual(first_view[1:], ["├ First", "╰ After"])
+        self.assertEqual(
+            group.view(80, DEFAULT_STYLE)[1:], ["├ First", "├ After", "╰ New"]
+        )
 
 
 class LabelTests(TestCase):
