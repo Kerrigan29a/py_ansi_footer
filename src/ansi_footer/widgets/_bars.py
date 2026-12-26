@@ -121,33 +121,38 @@ class _BarLayout:
         self.eta = max(row.eta_width for row in bars)
 
         available = columns - cell_width(self.opening + self.closing)
-        self.numbers = 2 * self.count_width + len(" /") + self.unit + self.percent
-        # Keep one bar cell. Drop rate first, then ETA, then elapsed time.
-        room = available - self.label - self.numbers
-        if self.rate + self.eta + self.elapsed >= room:
+        field_budget = available - 1  # Reserve one cell for the track.
+        ratio_width = 2 * self.count_width + len(" /")
+        suffix_budget = (
+            field_budget - self.label - ratio_width - self.unit - self.percent
+        )
+
+        # Drop rate first, then ETA, then elapsed time.
+        if self.rate + self.eta + self.elapsed > suffix_budget:
             self.rate = 0
-        if self.eta + self.elapsed >= room:
+        if self.eta + self.elapsed > suffix_budget:
             self.eta = 0
-        if self.elapsed >= room:
+        if self.elapsed > suffix_budget:
             self.elapsed = 0
-        if self.label + self.numbers >= available:
-            self.numbers -= self.unit
+
+        # If even the untimed row is too wide, keep units for scaled counts.
+        if suffix_budget < 0:
             self.unit = max(
                 cell_width(row.unit) if row.unit_required else 0 for row in bars
             )
-            self.numbers += self.unit
 
         # A requested percentage can stand in for the ratio. Siblings
         # without percentages keep their own counts in the same column.
-        self.compact = self.percent > 0 and self.label + self.numbers >= available
+        self.numbers = ratio_width + self.unit + self.percent
+        self.compact = self.percent > 0 and self.label + self.numbers > field_budget
         if self.compact:
             self.numbers = max(cell_width(row.compact_value()) for row in bars)
-        self.label = min(self.label, available - self.numbers - 1)
+        self.label = min(self.label, field_budget - self.numbers)
         if self.label <= marker:
             self.label = 0
 
-        room = available - self.label - self.numbers
-        self.bar = room - self.rate - self.eta - self.elapsed
+        suffix_width = self.rate + self.eta + self.elapsed
+        self.bar = available - self.label - self.numbers - suffix_width
 
     def _minimal(self, row: ProgressRow) -> str:
         """Fit one complete value when there is no room for a shared bar."""
