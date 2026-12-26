@@ -18,7 +18,7 @@ The application owns the work and records each task's outcome. Reaching a
 count or closing the footer leaves task state unchanged.
 """
 
-__version__ = "0.9.0rc1"
+__version__ = "0.9.0"
 
 from ansi_footer._errors import PresentationError
 from ansi_footer._widget import Widget

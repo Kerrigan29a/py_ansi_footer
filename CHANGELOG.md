@@ -5,6 +5,28 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+This release has the same API and behavior as `0.9.0rc1`.
+
+### Changed
+
+- **Breaking change.** In `has_dark_background()`, replace `timeout=False`
+  with `timeout=0` and `timeout=True` with `timeout=1`. Boolean values now
+  raise `TypeError`.
+
+### Fixed
+
+- Cleanup retries preserve application output after a change in terminal
+  height or a loss of terminal dimensions.
+- Groups respect per-instance overrides and share a single ETA sample with
+  children that inherit the built-in behavior. Errors reading child states
+  or estimates reach the caller.
+- Group timers stay aligned after a failed child view. Counters without a
+  known total keep elapsed time and speed in place when a supplied ETA
+  disappears on completion.
+- Invalid background query timeouts are rejected before accessing the terminal.
+
 ## [0.9.0rc1] - 2026-12-26
 
 This release candidate is available on GitHub only.
@@ -223,7 +245,8 @@ This release candidate is available on GitHub only.
 - First release with a live ANSI footer, text and status rows, progress
   bars, nested task groups, terminal titles and Unicode and ASCII styles.
 
-[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.9.0rc1...HEAD
+[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0...v0.9.0
 [0.9.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0...v0.9.0rc1
 [0.8.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.8.0
 [0.8.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.7.0rc1...v0.8.0rc1
