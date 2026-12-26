@@ -5,6 +5,11 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Retrying a failed terminal cleanup after a resize or loss of terminal
+  dimensions no longer erases rows that may contain application output.
+
 ## [0.8.0] - 2026-12-24
 
 This release has the same API and behavior as `0.8.0rc1`.

@@ -358,9 +358,12 @@ in terminal history.
 If a write fails halfway through an update, the renderer sends a cancel
 character to interrupt any partial escape sequence. It releases the
 scrolling margins, clears only confirmed rows, moves the cursor back to
-normal output and ends synchronized output. A failed cleanup leaves its
-commands or flush pending for the next render or cleanup. A later draw
-starts with a fresh reservation.
+normal output and ends synchronized output. If recovery itself fails,
+the next render or cleanup retries it. The footer keeps the last safe row
+and its terminal height. A resize or unknown dimensions invalidate that
+row permanently, so the retry can restore the terminal without erasing
+application output. Once the write succeeds, only the flush can be retried.
+A later draw starts with a fresh reservation.
 
 `Footer.finish()` releases the scrolling margins before requesting the optional
 final view for `clear_on_exit=False`. The layout receives the measured width

@@ -7,7 +7,7 @@ import os
 import sys
 from threading import Lock
 from types import TracebackType
-from typing import Callable, Optional, TextIO, TypeVar, Union
+from typing import Callable, Literal, NamedTuple, Optional, TextIO, TypeVar, Union
 
 from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._frame import (
@@ -31,6 +31,13 @@ from ansi_footer.widgets._layout import snapshot_children, view_children
 
 _FooterT = TypeVar("_FooterT", bound="Footer")
 _FALLBACK_TEXT_WIDTH = 80
+
+
+class _Recovery(NamedTuple):
+    """The last safe scrolling boundary and the height it was measured at."""
+
+    bottom: Optional[int]
+    height: int
 
 
 class Footer:
@@ -72,8 +79,7 @@ class Footer:
         self._animation_step = 0
         self._footprint_terminal_height: Optional[int] = None
         self._previous: list[str] = []
-        # None means idle. An empty string leaves only the flush to retry.
-        self._pending_cleanup: Optional[str] = None
+        self._pending_cleanup: Union[_Recovery, Literal["flush"], None] = None
         self._output_lock = Lock()
         self._partial_line = False
         self._columns = 0
@@ -127,7 +133,7 @@ class Footer:
 
         terminal_size = _terminal_dimensions(self._stream)
         with self._output_lock:
-            self._resume_cleanup()
+            self._resume_cleanup(terminal_size)
             if not terminal_size.columns or not terminal_size.lines:
                 if self._previous:
                     self._release(terminal_size)
@@ -157,12 +163,12 @@ class Footer:
             if not lines and self._previous:
                 self._release(terminal_size)
             elif update is not None:
-                self._apply_update(update, terminal_height)
+                self._apply_update(update, terminal_size)
                 self._footprint_terminal_height = terminal_height
                 self._previous = lines
             self._columns = columns
 
-    def _apply_update(self, update: FrameUpdate, height: int) -> None:
+    def _apply_update(self, update: FrameUpdate, size: os.terminal_size) -> None:
         # Only claim new rows once the terminal has accepted the scroll.
         bottom = update.old_bottom
         try:
@@ -175,7 +181,7 @@ class Footer:
                 self._write(update.reserve + update.paint)
             self._flush()
         except BaseException as error:
-            self._abort_frame(error, bottom, height)
+            self._abort_frame(error, bottom, size)
             raise
 
     def clear(self) -> None:
@@ -191,9 +197,9 @@ class Footer:
 
     def _clear(self) -> Optional[os.terminal_size]:
         """Return the measurement used for cleanup so the final view can reuse it."""
-        self._resume_cleanup()
+        size = self._resume_cleanup()
         if not self._previous:
-            return None
+            return size
         size = _terminal_dimensions(self._stream)
         self._release(size)
         return size
@@ -206,12 +212,11 @@ class Footer:
         try:
             self._write(release_commands(bottom))
         except BaseException as error:
-            self._abort_frame(error, bottom, height)
+            self._abort_frame(error, bottom, size)
             raise
         self._previous = []
         self._footprint_terminal_height = None
-        self._pending_cleanup = ""
-        self._resume_cleanup()
+        self._flush_cleanup()
 
     def finish(self) -> None:
         """Release the terminal and optionally print all rows.
@@ -231,22 +236,36 @@ class Footer:
         self._finished = True
 
     def _abort_frame(
-        self, error: BaseException, bottom: Optional[int], height: Optional[int]
+        self, error: BaseException, bottom: Optional[int], size: os.terminal_size
     ) -> None:
         self._previous = []
         self._footprint_terminal_height = None
-        self._pending_cleanup = recovery_commands(bottom, height)
+        self._pending_cleanup = _Recovery(bottom, size.lines)
         try:
-            self._resume_cleanup()
+            self._resume_cleanup(size)
         except PresentationError as cleanup_error:
             add_note(error, f"Footer frame cleanup also failed: {cleanup_error}")
 
-    def _resume_cleanup(self) -> None:
-        if self._pending_cleanup is None:
-            return
-        if self._pending_cleanup:
-            self._write(self._pending_cleanup)
-            self._pending_cleanup = ""
+    def _resume_cleanup(
+        self, size: Optional[os.terminal_size] = None
+    ) -> Optional[os.terminal_size]:
+        """Retry an interrupted cleanup and reuse its measurement for the final view."""
+        pending = self._pending_cleanup
+        if pending is None:
+            return size
+        if isinstance(pending, _Recovery):
+            size = size or _terminal_dimensions(self._stream)
+            if not size.columns or size.lines != pending.height:
+                # Discard stale coordinates even if this write also fails and
+                # the terminal returns to its original height before retrying.
+                pending = self._pending_cleanup = _Recovery(None, size.lines)
+            self._write(recovery_commands(pending.bottom, pending.height))
+        self._flush_cleanup()
+        return size
+
+    def _flush_cleanup(self) -> None:
+        """Once output is accepted, a failed flush must never replay it."""
+        self._pending_cleanup = "flush"
         self._flush()
         self._pending_cleanup = None
 
@@ -297,8 +316,7 @@ class Footer:
         output = "\n" + "\n".join(lines) + "\n"
         self._final_output_due = False
         self._write(output)
-        self._pending_cleanup = ""
-        self._resume_cleanup()
+        self._flush_cleanup()
 
     def _require_open(self) -> None:
         if self._finished:

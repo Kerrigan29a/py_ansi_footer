@@ -36,6 +36,7 @@ def synchronized(commands: str) -> str:
 
 
 ABORT_LAST_ROW = "\030\033[0m\033[r\033[5;1H\033[J\033[4;1H\033[?2026l"
+ABORT_UNKNOWN_ROWS = "\030\033[0m\033[r\0338\033[?2026l"
 DETACH = synchronized("\0337\033[r\0338")
 CLEAR_LAST_ROW = synchronized("\0337\033[r\033[5;1H\033[J\0338")
 
@@ -1883,7 +1884,9 @@ class FooterTests(TestCase):
         self.assertEqual(stream.getvalue()[recovery_start:], "")
         self.assertEqual(stream.cursor_row, 4)
 
-    def test_failed_emergency_restore_retries_before_the_next_operation(self) -> None:
+    def _interrupt_redraw_and_recovery(
+        self,
+    ) -> tuple[Footer, CursorTrackingTerminalStringIO]:
         stream = CursorTrackingTerminalStringIO()
         footer = Footer(stream=stream)
         widget = footer.add(LinesWidget(["Running"]))
@@ -1898,11 +1901,40 @@ class FooterTests(TestCase):
             self.assertIn(
                 "cleanup also failed", getattr(caught.exception, "__notes__")[0]
             )
-            recovery_start = stream.tell()
+        return footer, stream
+
+    def test_failed_emergency_restore_retries_before_the_next_operation(self) -> None:
+        footer, stream = self._interrupt_redraw_and_recovery()
+        start = stream.tell()
+        with patch.dict(os.environ, COLUMNS="80", LINES="5"):
             footer.finish()
-            self.assertEqual(stream.getvalue()[recovery_start:], ABORT_LAST_ROW)
-            self.assertFalse(stream.synchronized)
-            self.assertEqual(stream.cursor_row, 4)
+        self.assertEqual(stream.getvalue()[start:], ABORT_LAST_ROW)
+        self.assertFalse(stream.synchronized)
+        self.assertEqual(stream.cursor_row, 4)
+
+    def test_recovery_retry_does_not_erase_rows_after_a_resize(self) -> None:
+        for operation in ("render", "clear", "finish"):
+            for columns, lines in (("80", "8"), ("0", "5"), ("80", "0")):
+                with self.subTest(operation=operation, columns=columns, lines=lines):
+                    footer, stream = self._interrupt_redraw_and_recovery()
+                    start = stream.tell()
+                    with patch.dict(os.environ, COLUMNS=columns, LINES=lines):
+                        getattr(footer, operation)()
+                    retry = stream.getvalue()[start:]
+                    self.assertTrue(retry.startswith(ABORT_UNKNOWN_ROWS), repr(retry))
+                    self.assertNotIn("\033[J", retry)
+
+    def test_failed_retry_cannot_restore_trust_in_old_coordinates(self) -> None:
+        footer, stream = self._interrupt_redraw_and_recovery()
+        stream.fail_write_at = stream.write_calls + 1
+        with patch.dict(os.environ, COLUMNS="80", LINES="8"):
+            with self.assertRaises(PresentationError):
+                footer.clear()
+
+        start = stream.tell()
+        with patch.dict(os.environ, COLUMNS="80", LINES="5"):
+            footer.finish()
+        self.assertEqual(stream.getvalue()[start:], ABORT_UNKNOWN_ROWS)
 
     def test_clear_retry_keeps_resized_geometry_untrusted(self) -> None:
         for failure in ("write", "flush"):
