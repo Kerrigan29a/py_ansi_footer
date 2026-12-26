@@ -12,16 +12,19 @@ advancing the count.
 
 ## Where state changes
 
-The renderer separates terminal effects from layout decisions. Each stage
-passes ordinary values to the next. The boundary matters when printing and
-rendering compete for the same cursor.
+Follow a call to `bar.advance(eta_seconds=42)` through the next
+`footer.render()`. A wrong number, a missing column and an old row left
+on screen each have a different starting point.
 
-| Stage | Responsibility |
+| Question | Where to look |
 | --- | --- |
-| Sample | Widgets read their own mutable state and [clock](src/ansi_footer/widgets/_elapsed.py) under a lock. A custom view can run application code. |
-| Lay out | [Bar layout](src/ansi_footer/widgets/_bars.py) takes snapshots, a style and a cell budget. A frame's measurements expire with the frame. |
-| Plan | The [frame functions](src/ansi_footer/_frame.py) take rows and geometry and return the commands for reservation, painting or cleanup. They have no stream, timer or locks. |
-| Write | [Footer](src/ansi_footer/footer.py) submits the commands, tracks which rows are safe to erase after a partial write and remembers the frame only after a successful flush. |
+| When does timing start or stop? | [Task state](src/ansi_footer/widgets/_state.py) changes the state and the [clock](src/ansi_footer/widgets/_elapsed.py) under the same lock. |
+| Which ETA belongs to this count? | [Progress](src/ansi_footer/widgets/progress.py) stores the count and estimate together. `_estimates` selects the remaining seconds for both queries and rows. |
+| Why does a parent show a different ETA? | In [groups](src/ansi_footer/widgets/group.py), `_aggregate_eta` combines running children's estimates. The separate `_outcome` rule uses states alone. |
+| Which rows share columns? | [Container layout](src/ansi_footer/widgets/_layout.py) resolves slots and collects sibling bars. A custom view controls its own rows. |
+| Which fields fit? | [Bar layout](src/ansi_footer/widgets/_bars.py) measures snapshots against the cell budget. Those widths last one frame. |
+| Which rows need repainting? | [Frame planning](src/ansi_footer/_frame.py) turns old and new rows and terminal dimensions into commands without touching the stream. |
+| What can a retry safely repeat? | [Footer](src/ansi_footer/footer.py) tracks accepted writes and safe erase positions. Only a successful flush makes a frame the basis for the next comparison. |
 
 This keeps layout and comparison outside the output lock. The relay can
 forward a log line while the renderer measures a tree. The renderer checks
@@ -394,6 +397,8 @@ start, so rendering itself never consumes keystrokes.
 - [Concurrency tests](tests/test_widget_concurrency.py) check lock ordering, membership changes and application callbacks during rendering.
 - [Pending tasks](tests/test_pending.py) check marker colors, activation and queue time.
 - [Progress estimates](tests/test_progress_eta.py) cover supplied durations, unknown estimates and parallel groups.
+- [Rate models](tests/test_estimators.py) and [batch costs](tests/test_linear_eta.py) use controlled clocks to check predictions independently of rendering.
+- [Byte progress](tests/test_byte_progress.py) checks unit selection, resumed transfers and rate columns.
 - [Activity bar tests](tests/test_bouncing.py) check label alignment across resizes, block motion and final outcomes.
 - [Subtotal tests](tests/test_subtotals.py) cover classification, reclassification and color boundaries.
 - [Footer tests](tests/test_footer.py) simulate resizes and failures during drawing and cleanup.
