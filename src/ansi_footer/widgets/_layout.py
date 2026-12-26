@@ -4,6 +4,7 @@
 """Resolve slots and measure siblings before rendering a widget tree."""
 
 from collections.abc import Sequence
+from inspect import getattr_static
 from typing import Optional, Union
 
 from ansi_footer._widget import Widget
@@ -13,6 +14,11 @@ from ansi_footer.widgets.progress import Progress
 from ansi_footer.widgets.slot import Slot
 
 FrameChild = Union[Widget, ProgressRow]
+
+
+def uses_builtin_view(widget: Widget, base: type[Widget]) -> bool:
+    """Only bypass view() when neither the class nor the instance replaces it."""
+    return getattr_static(widget, "view", None) is base.view
 
 
 def snapshot_children(widgets: list[Widget]) -> list[Widget]:
@@ -35,8 +41,7 @@ def view_children(
     blocks: list[list[str]] = []
     bars: dict[int, ProgressRow] = {}
     for widget in widgets:
-        # A subclass that overrides view() controls its own layout.
-        if isinstance(widget, Progress) and type(widget).view is Progress.view:
+        if isinstance(widget, Progress) and uses_builtin_view(widget, Progress):
             widget = widget._row(style, animation_step)
         if isinstance(widget, ProgressRow):
             bars[len(blocks)] = widget

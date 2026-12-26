@@ -139,7 +139,7 @@ children 78 columns. The [container](src/ansi_footer/widgets/_layout.py)
 takes one row snapshot of each built-in [progress bar](src/ansi_footer/widgets/progress.py)
 in that list. It measures the label, counts, unit, percentage, rate and
 timers across the rows, then gives every bar the same remaining width.
-Subclasses that override `view()` control their own layout.
+An instance or subclass that overrides `view()` controls its own layout.
 Counters with an unknown total occupy their own row and start sharing
 columns once the total is set. Nested groups lay out their bars independently.
 
@@ -234,9 +234,10 @@ each [`Slot`](src/ansi_footer/widgets/slot.py) and reads child states and
 estimates. Each nested aggregate supplies its selected children and
 estimate to the same draw. A built-in progress row supplies both numeric
 seconds and the formatted cells, even when the row hides its ETA.
-Subclasses share this sample while they inherit `view()`, `state` and
-`eta_seconds()`. A snapshot would bypass an override of any of these,
-so the parent observes a customized widget through its public interface.
+Layout and ETA sampling both check for a custom `view()` on the instance
+or its class. Sharing a sample with a parent also requires the built-in
+`state` and `eta_seconds()`. Overriding just the estimate changes the
+parent forecast while the bar still shares columns with its siblings.
 
 Suppose a worker replaces download A with B while the group is computing
 A's estimate. The current frame still draws A. The next frame can show B.

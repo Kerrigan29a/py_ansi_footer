@@ -1407,6 +1407,17 @@ class GroupTests(TestCase):
 
         self.assertEqual(group.view(80, DEFAULT_STYLE), ["⠋ Tasks"])
 
+    def test_instance_view_runs_once_inside_a_group(self) -> None:
+        for group in (Group(), GroupAll(eta_mode=GroupEtaMode.PARALLEL)):
+            with self.subTest(group=type(group)):
+                group.start()
+                bar = group.add(Progress(total=10)).start()
+                with patch.object(bar, "view", return_value=["Local"]) as view:
+                    self.assertEqual(
+                        group.view(16, ASCII_STYLE, animation_step=3)[1:], ["╰ Local"]
+                    )
+                view.assert_called_once_with(14, ASCII_STYLE, animation_step=3)
+
     def test_group_uses_and_forwards_explicit_animation_step(self) -> None:
         group = Group("Tasks", show_elapsed=False).start()
         child = group.add(SpyWidget(["Task"]))

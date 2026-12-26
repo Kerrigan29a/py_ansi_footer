@@ -16,7 +16,12 @@ from ansi_footer.segment import Segment, cell_width, clip_text, fit_text
 from ansi_footer.style import Style
 from ansi_footer.widgets._bars import ProgressRow
 from ansi_footer.widgets._elapsed import render_eta
-from ansi_footer.widgets._layout import FrameChild, snapshot_children, view_children
+from ansi_footer.widgets._layout import (
+    FrameChild,
+    snapshot_children,
+    uses_builtin_view,
+    view_children,
+)
 from ansi_footer.widgets._state import StatusState, UNFINISHED
 from ansi_footer.widgets.progress import Progress
 from ansi_footer.widgets.status import Status, _StatusRow
@@ -376,12 +381,10 @@ def _sample(widget: Widget, style: Style, step: Optional[int]) -> FrameChild:
 
 
 def _uses_builtin_frame(widget: Widget, base: type[Widget]) -> bool:
-    """Check for overrides without invoking any child properties."""
-    if type(widget) in (Progress, GroupAll, GroupAny):
-        return True
-    return all(
+    """An aggregate snapshot also supplies the state and ETA to its parent."""
+    return uses_builtin_view(widget, base) and all(
         getattr_static(widget, name, _MISSING) is getattr_static(base, name)
-        for name in ("view", "state", "eta_seconds")
+        for name in ("state", "eta_seconds")
     )
 
 

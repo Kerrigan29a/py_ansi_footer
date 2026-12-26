@@ -73,6 +73,20 @@ class ProgressEtaTests(TestCase):
         self.assertTrue(first.endswith("(ETA 00:01:30)"))
         self.assertTrue(second.endswith("(ETA 00:01:00)"))
 
+    def test_instance_estimate_controls_the_heading_only(self) -> None:
+        group = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL).start()
+        bar = group.add(Progress(total=10, label="A")).start()
+        sibling = group.add(Progress(total=10, label="Another")).start()
+        bar.advance(eta_seconds=90)
+        sibling.advance(eta_seconds=1)
+        with patch.object(bar, "eta_seconds", return_value=3) as estimate:
+            self.assertEqual(group.eta_seconds(), 3)
+            heading, row, other = group.view(80, STYLE)
+            self.assertTrue(heading.endswith("(ETA 00:00:03)"))
+            self.assertTrue(row.endswith("(ETA 00:01:30)"))
+            self.assertEqual(row.index("#"), other.index("#"))
+            self.assertEqual(estimate.call_count, 2)
+
     def test_row_and_group_share_the_estimate_without_changing_the_rate(self) -> None:
         with patch(CLOCK, return_value=0) as clock:
             group = GroupAll("Install", eta_mode=GroupEtaMode.PARALLEL).start()
