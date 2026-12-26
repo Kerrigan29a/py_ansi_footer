@@ -147,9 +147,27 @@ class TerminalTests(TestCase):
 
         query_background_color.assert_called_once_with(2, input_stream, output_stream)
 
-    def test_timeout_must_be_non_negative(self) -> None:
-        with self.assertRaises(ValueError):
-            has_dark_background(timeout=-0.01)
+    def test_invalid_timeout_is_rejected_before_touching_streams(self) -> None:
+        stream = cast(TextIO, PoisonStream())
+        invalid = (
+            -0.01,
+            float("nan"),
+            float("inf"),
+            threading.TIMEOUT_MAX + 1,
+            10**400,
+        )
+        for timeout in invalid:
+            with (
+                self.subTest(timeout=timeout),
+                self.assertRaisesRegex(ValueError, "timeout"),
+            ):
+                has_dark_background(
+                    timeout=timeout, input_stream=stream, output_stream=stream
+                )
+        with self.assertRaisesRegex(TypeError, "timeout"):
+            has_dark_background(
+                timeout=False, input_stream=stream, output_stream=stream
+            )
 
     def test_zero_timeout_returns_fallback_without_touching_streams(self) -> None:
         with patch("ansi_footer.terminal._query_background_color") as query:

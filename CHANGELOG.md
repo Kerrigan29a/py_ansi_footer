@@ -15,6 +15,9 @@ During the 0.x series, minor releases can include breaking changes.
   share one ETA sample with their parent headings on each draw.
 - Finishing a counter with a supplied ETA and no known total keeps its
   elapsed time and rate in place when the ETA disappears.
+- `has_dark_background()` rejects nonfinite and oversized timeouts before
+  sending a query or changing terminal settings. Use `timeout=0` to skip
+  the probe. Boolean timeouts now raise `TypeError`.
 
 ## [0.8.0] - 2026-12-24
 

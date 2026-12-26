@@ -726,9 +726,11 @@ with Footer(
 
 The default timeout is two seconds and `fallback` defaults to `True`.
 Non-interactive streams, an unavailable or unrecognized response, and
-expected query failures return the fallback. A zero timeout skips the
-probe entirely. A negative timeout raises `ValueError`. Ctrl-C raises
-`KeyboardInterrupt`.
+expected query failures return the fallback. Ctrl-C raises `KeyboardInterrupt`.
+
+Use `timeout=0` to skip the probe. Supply a finite number of seconds from
+zero through `threading.TIMEOUT_MAX`. Invalid durations raise `ValueError`
+before the probe touches either stream. Booleans raise `TypeError`.
 
 On Windows the input stream must be a verified console input buffer. On
 POSIX the probe temporarily changes the input mode and restores it on exit,

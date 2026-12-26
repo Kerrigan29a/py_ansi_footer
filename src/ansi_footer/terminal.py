@@ -6,12 +6,14 @@
 import os
 import sys
 import time
+from threading import TIMEOUT_MAX
 from types import ModuleType
 from typing import Optional, TextIO
 
 from ansi_footer._color import is_dark_color, parse_color
 from ansi_footer._errors import PresentationError, add_note
 from ansi_footer._terminal_io import _write_bytes, _write_text
+from ansi_footer._validation import require_seconds
 from ansi_footer._windows_console import is_windows_console_input
 
 _BACKGROUND_QUERY = "\033]11;?\007"
@@ -35,13 +37,17 @@ def has_dark_background(
     will display the footer. The probe can consume pending keystrokes.
 
     Return `fallback` for non-interactive streams, an unrecognized reply or
-    a timeout in seconds. Zero skips the query and a negative timeout raises
-    `ValueError`. Windows requires a console input buffer. On POSIX, failure
+    a timeout in seconds. Zero skips the query. A timeout outside the range
+    from zero to `threading.TIMEOUT_MAX` or a nonfinite value raises
+    `ValueError` before accessing either stream. Booleans raise `TypeError`.
+
+    Windows requires a console input buffer. On POSIX, failure
     to restore the input mode raises `PresentationError`. Ctrl-C propagates
     as `KeyboardInterrupt` after cleanup.
     """
-    if timeout < 0:
-        raise ValueError("timeout must be non-negative")
+    timeout = require_seconds(timeout, "timeout")
+    if timeout > TIMEOUT_MAX:
+        raise ValueError(f"timeout must be at most {TIMEOUT_MAX} seconds")
     if timeout == 0:
         return fallback
 
