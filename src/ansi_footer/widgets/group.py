@@ -105,8 +105,10 @@ class _GroupBase:
     ) -> list[str]:
         """Render the heading and visible subtrees within the column budget.
 
-        A slot is resolved once per frame. Progress bars at the same level
-        share columns, and nested groups measure their own children.
+        Resolve each occurrence of a slot once per frame. Progress bars
+        at the same level share columns unless they override `view()`.
+        Nested groups measure their own children. A failed child view
+        leaves this heading's previous ETA width intact.
         """
         frame = self._frame(style, animation_step)
         return frame.view(columns, style, animation_step=animation_step)
@@ -205,11 +207,18 @@ class _AggregateGroup(_GroupBase):
     def eta_seconds(self) -> Optional[float]:
         """Return a parallel estimate in seconds or `None` if unavailable.
 
-        Only a running group combines estimates from running children.
-        With parallel estimates enabled, the value is zero once all
-        participants finish and `None` after the group closes.
+        A running group in `PARALLEL` mode uses the longest known ETA
+        among running participants. `NEXT_COMPLETION` uses the shortest.
+        Both modes ignore unknown estimates and return `None` when no
+        estimate is available. Once all participants have finished, a
+        running group with at least one participant reports zero.
+        Empty, pending or closed groups and groups with forecasting
+        disabled always return `None`.
+
+        A child without a callable `eta_seconds` has no known estimate.
         Custom estimates must be finite, non-negative real numbers or `None`.
         Errors reading a child's state or estimate propagate to the caller.
+        This query never changes the space reserved by the last view.
         """
         with self._lock:
             self._require_not_finishing(read_only=True)

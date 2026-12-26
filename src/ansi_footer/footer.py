@@ -124,8 +124,10 @@ class Footer:
         """Draw one frame, writing only changed rows at a stable size.
 
         Call between application writes. All widgets in a frame share an
-        animation step. If the dimensions are unknown, release any live area
-        and skip the views. A closed footer raises `RuntimeError`.
+        animation step. A width change forces a full repaint. A height
+        change invalidates the old row positions. If either dimension is
+        unknown, release the live area and skip the views. A closed footer
+        raises `RuntimeError`.
         """
         self._require_open()
         if not self._is_terminal:
@@ -187,8 +189,9 @@ class Footer:
     def clear(self) -> None:
         """Release the live rows and scrolling margins without removing widgets.
 
-        A later render can reserve space again. After a resize the old rows
-        may contain ordinary output, so only rows at a known height are erased.
+        A later render can reserve space again. If the height has changed
+        or either dimension is unknown, leave the old rows untouched.
+        This also applies when retrying an interrupted cleanup.
         """
         if self._finished or not self._is_terminal:
             return
@@ -222,8 +225,11 @@ class Footer:
         """Release the terminal and optionally print all rows.
 
         Closing the footer leaves widget outcomes unchanged. Repeated calls
-        are safe. If cleanup failed, retrying completes pending work without
-        replaying a final snapshot that may have been partly written.
+        are safe. Calling `finish()` again retries interrupted cleanup using
+        the current dimensions. If the stream accepted the cleanup commands
+        or final snapshot but flushing failed, the footer retries the flush.
+        A failed write can leave a partial final snapshot. The footer never
+        repeats that write.
         """
         if self._finished:
             return

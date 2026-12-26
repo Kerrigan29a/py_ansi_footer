@@ -64,9 +64,9 @@ for examples with a thread pool and a blocking call.
 
 ## Try the widgets
 
-Run all examples in an interactive terminal from the checkout or unpacked
-source distribution. Each heading gives the script name so you can run
-that example again.
+From the checkout or unpacked source distribution, use a Python environment
+where you can import `ansi_footer`. Run the gallery in an interactive
+terminal. Each heading gives the script name so you can run that example again.
 
 ```console
 python examples
@@ -156,11 +156,13 @@ The stationary `•` uses the tree branch color (`o` in ASCII). Only
 and clock. You can prepare labels, counts and totals while waiting.
 Rendering and updates leave a pending task in the queue.
 
-Record one outcome with `finish_as_success()`, `finish_as_failure()` or
-`finish_as_interrupted()`. Finishing freezes elapsed time. A task can
-also finish directly from pending, for example when cancelled before it
-starts. It then has no duration. A repeated start or finish, or an update
-after finishing, raises `RuntimeError`. A `Text` has no task state and
+For a status, progress bar or manual `Group`, record one outcome with
+`finish_as_success()`, `finish_as_failure()` or `finish_as_interrupted()`.
+[Aggregate groups](#groups) derive their outcome with `finish()`.
+Finishing freezes elapsed time. A task can also finish directly from
+pending, for example when cancelled before it starts. It then has no
+duration. A repeated start or finish, or an update after finishing,
+raises `RuntimeError`. A `Text` has no task state and
 measures time from construction.
 
 Pass `show_elapsed=False` to hide the timer. On a status, progress bar or
@@ -198,10 +200,10 @@ its elapsed time, speed sample and place in the group. Omit `label` to
 keep it, or pass `label=""` to clear it.
 
 If the total is unknown, start with `Progress(total=None)`. The row shows
-the count and unit, with optional speed and elapsed time. Call
-`set_total(n)` once to add a bar and enable the automatic ETA. The
-count and timer carry over. The total must cover all completed work. You
-can also finish without ever supplying a total.
+the count and unit, with optional speed, elapsed time and a supplied ETA.
+Call `set_total(n)` once to add a bar. The count, timer and any supplied
+estimate carry over. The total must cover all completed work. You can
+also finish without ever supplying a total.
 
 Progress bars in the same footer or group start and end in the same
 columns. Labels are left-aligned and can carry a status marker. The widest
@@ -227,14 +229,16 @@ the estimate. Pass a resumed transfer's offset as `current` or set it
 with `update()` before starting. For example, a bar that starts at 40
 of 100 and reaches 50 in ten seconds estimates 50 seconds remaining.
 `ETA` shows the estimated time remaining, rounded up to whole seconds.
-It follows elapsed time at the right edge and reads `(ETA --:--:--)`
-until both elapsed time and net progress are positive. When space is
-tight, the ETA disappears before elapsed time.
+It follows elapsed time at the right edge. With a known total and work
+left, the automatic estimate reads `(ETA --:--:--)` until both elapsed
+time and net progress are positive.
 
 Pass `show_rate=True` to show the average speed since `start()`.
 A bar with `unit="MiB"` reports MiB/s. The initial count is excluded.
 The speed stays unknown until the first measured advance. It freezes on
-finish and is the first column omitted in a narrow terminal.
+finish. As a bar narrows, it drops speed first, then ETA, then elapsed time.
+A counter without a total fits elapsed time first, then a supplied ETA if
+it fits, then speed in any remaining space.
 
 For downloads, pass `scale_bytes=True` and supply every count in bytes.
 The count and total share a unit based on the total. Until the total is
@@ -251,10 +255,13 @@ download.update(15_944_024)  # 15.2/15.2 MiB   99%
 download.advance()           # 15.2/15.2 MiB  100%
 ```
 
-At the total, `eta_seconds()` returns zero until the bar finishes. After
-any outcome it returns `None`. The ETA disappears while the bar and elapsed
-time stay in place. Passing `show_eta=False` hides the estimate on this
-row while allowing a parent group to query it.
+While a task is running, reaching the total takes priority over any
+supplied estimate. `eta_seconds()` returns zero, including when
+`set_total()` sets the target to the current count. Pending and finished
+tasks return `None`. On completion, a bar or counter hides its ETA and
+keeps the space it occupied so the elapsed time stays in place.
+`show_eta=False` hides the estimate on this row while allowing a parent
+group to query it.
 
 When files vary in size, your application can estimate time from bytes
 while the bar counts files. Supply remaining seconds with the count.
@@ -420,9 +427,11 @@ and `GroupAny` accept the same `eta_mode`.
 | `GroupEtaMode.PARALLEL` | 100 s until the last known task finishes, as in `examples/thread_pool.py`. |
 | `GroupEtaMode.NEXT_COMPLETION` | 2 s until the next known completion, whether it succeeds or fails. |
 
-Only running participants with a known estimate contribute. If none has
-an estimate, the group ETA is unknown. With estimates enabled it becomes
-zero when all participants finish. Pending and closed groups return `None`.
+Both modes ignore pending tasks and unknown estimates. If only one
+running participant has a known ETA, both modes use it. If none does,
+the result is `None` unless every participant has finished. A running
+group with at least one participant then reports zero. Empty, pending
+and closed groups return `None`.
 Neither mode stops other jobs or changes when you can call `finish()`.
 
 ## Custom widgets
@@ -470,11 +479,14 @@ Other threads can render and read estimates while the outcome is being
 decided, but attempts to change the group or finish it again are rejected.
 
 For a custom bar label or ETA, use
-`bar.update(count, label=name, eta_seconds=seconds)`. Overriding `Progress.view()`
-takes ownership of the entire row, including its column widths, even when
-calling `super().view()`. Overriding only `eta_seconds()` affects the
-estimate a parent reads. The built-in row uses the estimate stored with
-its count.
+`bar.update(count, label=name, eta_seconds=seconds)`. This updates both
+the row and the estimate a parent reads.
+
+Containers respect overrides on a subclass or an individual instance.
+Overriding `Progress.view()` gives you control of the entire row, including
+its column widths, even when calling `super().view()`. Overriding only
+`eta_seconds()` changes the parent forecast. The row still uses its own
+estimate and aligns with its siblings.
 
 ## Threading and output
 
@@ -553,7 +565,8 @@ scan, copy and verification stages. The copy bar appears once the scan
 has supplied a file count.
 
 `auto_refresh(footer, interval=0.1)` draws once on entry, then waits the
-specified number of seconds between draws. Use a positive interval.
+specified number of seconds between draws. Use a positive interval up to
+`threading.TIMEOUT_MAX`. If the initial draw fails, the block never starts.
 A redirected footer stays silent and starts no threads.
 
 Update widgets and window titles inside the block. Leave `render()`, `clear()`
@@ -613,11 +626,12 @@ or `TERM=dumb` disables title output.
 ## Sharing widgets
 
 Workers can update built-in widgets while another thread renders. Each
-widget reads its own state under a lock. A group selects slot occupants
-once per view, including in nested groups. A built-in bar shares one
-count and ETA sample with the headings above it. Other tasks can still
-change while the tree is being drawn. A custom widget shared between
-threads is responsible for synchronizing its own data.
+widget reads its own state under a lock. A group resolves each occurrence
+of a slot once per view, including in nested groups. A built-in bar shares
+one count and ETA sample with the headings above it. Subclasses that
+inherit `view()`, `state` and `eta_seconds()` share that sample too.
+Other tasks can still change while the tree is being drawn. A custom
+widget shared between threads is responsible for synchronizing its own data.
 
 A slot releases its lock before calling its child's `view()`. A concurrent
 `set()` or `clear()` can return while the previous occupant is still being
@@ -813,11 +827,11 @@ Redirected streams skip the callback entirely.
 
 ### Resizing and cleanup
 
-`render()` and `clear()` observe changes in terminal height. After a resize,
-the old rows may contain application output. The footer resets the scrolling
-margins and leaves those rows alone. The next draw scrolls fresh rows into
-place. A previous frame can remain in terminal history. A resize that is
-reversed between calls cannot be detected.
+A width change makes the next draw repaint all live rows. After a height
+change, old rows may contain application output. The footer resets the
+scrolling margins and leaves those rows alone. The next draw scrolls fresh
+rows into place. A previous frame can remain in terminal history. A resize
+that is reversed between calls cannot be detected.
 
 If either dimension is unknown, `render()` skips widget views and releases
 any existing live area without erasing uncertain rows. A later render with
@@ -867,17 +881,22 @@ def process_batch(items, process):
 process_batch(["Index", "Images", "Archive"], print)
 ```
 
-A positive short write resumes at the reported offset. Write and flush
-failures from `OSError` or `ValueError`, including invalid write counts and
-closed streams, raise `PresentationError` with the original error as
+On a Python stream, a positive short write resumes at the reported offset.
+During `auto_refresh` on a native Windows console, a short write fails the
+frame. Sending the rest in another request could let application output
+interrupt a cursor movement. Write and flush failures from `OSError` or
+`ValueError` raise `PresentationError` with the original error as
 `__cause__`. Widget validation errors propagate separately.
 
-A later render can redraw the live area. Once writing the final snapshot
-begins, a failure may leave partial output. Retrying `finish()` resumes
-cleanup without repeating that snapshot. If only a flush failed after a
-completed write, the footer retries the flush. The separate `window_title()`
-block attempts restoration once. Repeating an uncertain restore could
-remove another program's saved title.
+If recovery also fails, the next `render()`, `clear()` or `finish()` retries
+cleanup. A changed height or an unknown dimension makes the previous rows
+unsafe to erase. Once the stream accepts the cleanup commands or final
+snapshot, a failed flush only requires another flush.
+
+Even a failed write can leave part of the final snapshot on screen.
+Retrying `finish()` never repeats that snapshot. The separate
+`window_title()` block attempts restoration once. Repeating an uncertain
+restore could remove another program's saved title.
 
 If context manager cleanup raises `PresentationError` while an application
 exception is active, the original exception remains primary. The cleanup

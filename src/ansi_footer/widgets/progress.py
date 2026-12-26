@@ -109,8 +109,10 @@ class Progress(StatefulWidget):
     `show_percent` shows whole percentages, rounded down, for known totals.
     `show_elapsed` controls the right-side elapsed time counter.
     `show_rate` displays the average number of units per second in this session.
-    `show_eta` places the estimate after elapsed time. The bar keeps its width
-    when the estimate disappears on finish.
+    `show_eta` places the estimate after elapsed time. A counter without a
+    total can display an estimate supplied with `update()` or `advance()`.
+    When the task finishes, the row hides the ETA and reserves its space
+    to keep the bar and elapsed time aligned.
     """
 
     def __init__(
@@ -159,6 +161,8 @@ class Progress(StatefulWidget):
     def set_total(self, total: int) -> None:
         """Set a previously unknown total, keeping the count and start time.
 
+        Automatic estimates can now use the remaining count. A supplied
+        estimate still applies unless the count has reached the new total.
         A non-positive value or a total below `current` raises `ValueError`.
         A known total or a finished task raises `RuntimeError`.
         """
@@ -175,8 +179,19 @@ class Progress(StatefulWidget):
 
         Return the estimate supplied with the latest count or the automatic
         estimate based on measured speed. A running task at the target
-        returns zero. Pending or finished tasks and unknown estimates
-        return `None`.
+        returns zero even if a different estimate was supplied. Pending
+        or finished tasks and unknown estimates return `None`.
+
+            >>> from ansi_footer import Progress
+            >>> files = Progress(total=None).start()
+            >>> files.update(12, eta_seconds=99)
+            >>> files.eta_seconds()
+            99.0
+            >>> files.set_total(12)
+            >>> assert files.eta_seconds() == 0
+            >>> files.finish_as_success()
+            >>> files.eta_seconds() is None
+            True
         """
         with self._lock:
             if self._state is not StatusState.RUNNING:
@@ -202,8 +217,9 @@ class Progress(StatefulWidget):
 
         For `eta_seconds`, pass a finite nonnegative duration, `None` for an
         unknown estimate or `"auto"` (the default) to use the measured rate.
-        A supplied value stays fixed until the next `update()` or `advance()`.
-        Omitting it on that call restores automatic estimation.
+        A supplied value stays fixed across redraws. Omitting it on the next
+        `update()` or `advance()` restores automatic estimation. At the target,
+        a running task always reports zero seconds remaining.
 
             >>> from ansi_footer import Progress
             >>> check = Progress(label="Run offline · lean", total=2).start()

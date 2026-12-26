@@ -23,8 +23,8 @@ to display yet, even though the row requests one.
    :end-before: print(
 
 The manifest supplies the denominator. :meth:`Progress.set_total` keeps
-the same counter and clock. The next frame shows 12 of 36 files and 33%.
-The loop has only 24 files left to process.
+the same counter and clock. The next frame can show 12 of 36 files,
+33% and an automatic ETA. The loop has only 24 files left to process.
 
 .. literalinclude:: ../../examples/unknown_total.py
    :language: python
@@ -32,6 +32,12 @@ The loop has only 24 files left to process.
    :pyobject: demo
    :start-at: print(
    :dedent:
+
+If you already have a forecast before the manifest arrives, pass
+`eta_seconds` with the count. The counter can show that estimate even if
+the total never arrives. On finish the time already spent stays in place
+as the ETA disappears. See :meth:`Progress.eta_seconds` for what happens
+when the reported total equals the current count.
 
 .. _examples/progress.py:
 

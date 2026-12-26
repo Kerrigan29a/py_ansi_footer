@@ -34,8 +34,9 @@ The dictionary connects each future to its row.
    :end-at: jobs[future] =
    :dedent:
 
-The group shows the longest known remaining time. Its individual bars
-can hide their timers and still contribute estimates to the group.
+The group shows the longest known remaining time among active downloads.
+The queued download contributes no estimate until it starts. Hiding the
+timers on the individual bars leaves their estimates available to the group.
 
 **Refresh even when nothing finishes.** An empty `done` set is normal.
 The wait timed out and the next iteration can immediately draw a new frame.
@@ -100,8 +101,9 @@ refresh block. They can update the widgets without calling `render()`.
    :dedent:
 
 **Close the group after the timer stops.** Exiting the refresh block waits
-for the last draw. The caller still owns the open footer and records the
-backup outcome before the final snapshot.
+for any draw in progress and restores the original writer. The caller
+records the backup outcome on the open footer. Leaving the outer context
+produces the final snapshot because this example sets `clear_on_exit=False`.
 
 .. literalinclude:: ../../examples/dynamic_pipeline.py
    :language: python

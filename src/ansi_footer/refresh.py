@@ -27,15 +27,16 @@ def auto_refresh(
 
     Use inside a `Footer` context. Entry renders once. On a live terminal
     a timer thread then waits `interval` seconds between renders. Supply a
-    positive number within the platform's thread timeout limit. Exiting joins
-    the thread and leaves the footer open for the next stage.
+    positive number up to `threading.TIMEOUT_MAX`. Exiting joins the thread,
+    restores the original writer and leaves the footer open for the next stage.
 
     Update widgets inside the block. Leave footer operations to the timer
     and wait for all writers before exiting. On POSIX with PTY support,
     standard descriptors sharing the terminal are redirected process-wide.
     Earlier descriptor copies and direct device writes bypass this protection.
-    On Windows the console receives whole frames. For other streams the
-    caller must coordinate concurrent writes.
+    On a native Windows console each frame uses one write. A partial write
+    raises `PresentationError` because another writer could interrupt a retry.
+    For other streams the caller must coordinate concurrent writes.
 
     An initial render failure prevents entry. Later failures surface on exit.
     When the work also raises, its exception receives a note about the display

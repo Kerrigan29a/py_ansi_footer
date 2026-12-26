@@ -5,9 +5,15 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change.** Boolean timeouts in `has_dark_background()` now
+  raise `TypeError`. Use `timeout=0` to skip the query or `timeout=1` to
+  wait up to one second.
+
 ### Fixed
 
-- Retrying a failed terminal cleanup after a resize or loss of terminal
+- Retrying a failed terminal cleanup after a height change or loss of terminal
   dimensions no longer erases rows that may contain application output.
 - Groups report errors from child properties instead of silently omitting
   their states or estimates. A failed state lookup leaves the group open.
@@ -20,8 +26,7 @@ During the 0.x series, minor releases can include breaking changes.
 - Finishing a counter with a supplied ETA and no known total keeps its
   elapsed time and rate in place when the ETA disappears.
 - `has_dark_background()` rejects nonfinite and oversized timeouts before
-  sending a query or changing terminal settings. Use `timeout=0` to skip
-  the probe. Boolean timeouts now raise `TypeError`.
+  sending a query or changing terminal settings.
 
 ## [0.8.0] - 2026-12-24
 

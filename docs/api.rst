@@ -9,6 +9,8 @@ In a Python shell, import `ansi_footer` and use `help(ansi_footer.Progress)`
 to read the same docstrings. In the signatures below, `WidgetT` stands for
 the type of the widget you pass in, including :ref:`custom widgets
 <index:Custom widgets>`. For example, `Footer.add` returns that same widget.
+`Self` means the concrete type of the receiver. Calling `start()` on a
+subclass returns the same instance, while `with_format()` returns a copy.
 
 .. py:module:: ansi_footer
 

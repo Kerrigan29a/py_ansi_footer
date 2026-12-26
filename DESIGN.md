@@ -33,7 +33,7 @@ for an unfinished line again under the lock before borrowing the cursor.
 ## Updates and rendering
 
 In the [parallel download example](examples/thread_pool.py), workers call
-`progress.advance()`. The coordinator calls `footer.render()`, prints messages
+`bar.advance()`. The coordinator calls `footer.render()`, prints messages
 and records the outcome of each future. Many updates can happen between two
 frames. This lets the application set the refresh rate independently of how
 fast the workers run.
@@ -44,7 +44,9 @@ variables and normal handling of return values, exceptions and Ctrl-C.
 The helper draws once on entry. On a live terminal a timer thread
 then waits on an event between renders. Leaving the block signals the
 event and joins the timer before returning the terminal to the caller.
-Redirected footers stay silent and start no threads.
+The platform code chooses the temporary writer. `Footer._use_writer()`
+restores the original one even if setup or drawing fails, so the caller
+can resume manual rendering. Redirected footers stay silent and start no threads.
 
 An initial render failure prevents entry. A later failure stops the timer
 and is reported when the block exits. If the application also fails, its
@@ -143,25 +145,30 @@ takes one row snapshot of each built-in [progress bar](src/ansi_footer/widgets/p
 in that list. It measures the label, counts, unit, percentage, rate and
 timers across the rows, then gives every bar the same remaining width.
 An instance or subclass that overrides `view()` controls its own layout.
-Counters with an unknown total occupy their own row and start sharing
-columns once the total is set. Nested groups lay out their bars independently.
+Nested groups lay out their bars independently.
 
-The shared label column is capped at half the available width, with room
-for at least the widest marker and its separator. The ETA comes last,
-after elapsed time.
-Pending bars reserve the timer columns without displaying elapsed time,
-speed or an ETA. Starting a task keeps its track in place. Finishing hides
-the ETA while preserving its width. A narrow display drops the rate first, then
-the ETA, elapsed time and the unit. When both counts and percentages
-would crowd out the bar, one shared column holds a percentage for rows
-that request it and a ratio for the others. Labels fit the remaining space.
+A counter with an unknown total uses its own row. After the count and
+elapsed time, it reserves room for a supplied ETA if it fits. The rate
+can use the remaining cells. Keeping that reservation when the ETA
+disappears prevents the rate from reappearing on the final row.
+`set_total()` brings the row into the shared layout.
+
+For multiple bars, the initial label budget is half the available width
+or the widest marker plus its separator, whichever is larger. The layout
+reserves one cell for the track before fitting optional fields. Pending
+bars reserve the timer columns without displaying elapsed time, speed or
+an ETA. Finishing hides the ETA while preserving its width. A narrow
+display drops the rate first, then the ETA, elapsed time and optional
+units. When counts and percentages together would crowd out the bar,
+one column holds a percentage for rows that request it and a ratio for
+the others. Labels fit the remaining space.
 On the smallest screens a complete value can occupy the entire row.
 The next frame measures the current widgets again, so a resize or slot
 replacement needs no cached widths.
 
 In byte mode each snapshot keeps the integer counts for bar fill and
 percentage alongside the formatted numbers used to measure columns.
-The count and total share a binary unit. The ETA uses the measured rate
+The count and total share a binary unit. The automatic ETA uses the measured rate
 in bytes per second. Only the displayed rate gets its own binary unit,
 so learning the total cannot change how the speed reads. A scaled number
 always keeps its unit, even when a sibling can drop its own.
@@ -256,11 +263,13 @@ count. It measures the hidden suffix again in the current style without
 querying finished children. This is local to the group's view. Only
 `Footer` knows whether a later terminal write succeeds.
 
-An aggregate claims the right to finish under its lock, then releases the
-lock before reading any child states. Concurrent mutations and recursive
-observations from a child getter are rejected. A separate refresh thread
-can keep reading the group. The claim is released even when an observation
-fails, so the caller can correct the problem and retry.
+An aggregate records which thread is calling `finish()`, then releases
+its lock before reading child states. A child getter can read the parent
+group's `state`. Calling its `view()` or `eta_seconds()` on that same
+thread could read the children again, so the group rejects those calls.
+A separate refresh thread can still draw the group. Attempts to change
+the group or finish it again raise `RuntimeError` while `finish()` is in
+progress. If a getter fails, the caller can fix the problem and retry.
 
 ## Task states and timing
 
@@ -283,8 +292,10 @@ An application that knows the [size of each file](examples/custom_eta.py)
 can supply its own remaining seconds with each count. The widget validates
 the value on the calling thread and stores it with the count and label under
 one lock. The row and parent group use the same rule to select the estimate.
-Redrawing leaves the supplied value unchanged. The application controls
-when to collect samples and when to resume automatic estimation.
+Redrawing leaves the supplied value unchanged. A running task at its
+target always reports zero, even when it learns the total after receiving
+an estimate. The application controls when to collect samples and when
+to resume automatic estimation.
 
 ### Estimating time outside the renderer
 
@@ -299,8 +310,10 @@ The [rate comparison](examples/estimators.py) measures one counter.
 Changing its units from files to [known weights](examples/custom_eta.py)
 reuses the same calculation. The moving window retains points near its
 left edge for interpolation and merges dense reports to bound memory.
-It tracks the last increase separately so reporting the same count
-cannot keep an expired burst in the window.
+It stores the time and count of the last increase together. Repeating
+a count moves the latest observation forward without extending the life
+of a burst.
+
 Exponential smoothing weights an interval by its duration so splitting
 a constant-rate interval into smaller reports preserves its effect.
 
@@ -339,11 +352,16 @@ resolved before it starts can record an outcome without a duration.
 | `GroupAny` | At least one participant must succeed. |
 
 Aggregate groups resolve membership again at `finish()`. A child participates
-if its `state` is a `StatusState`, even when it draws no rows. Both groups
-require at least one participant and reject closure while any are pending
-or running. Even after one success in `GroupAny`, the application decides whether to
-cancel the other jobs. If the success rule fails, failure takes precedence
-over interruption.
+if its `state` is a `StatusState`, even when it draws no rows. A widget
+may omit `state` or `eta_seconds`. If a declared property raises `AttributeError`,
+`_read_optional` checks for the declaration without invoking it again.
+This keeps a failed lookup from silently excluding a child from the
+outcome or forecast.
+
+Both groups require at least one participant and reject closure while
+any are pending or running. Even after one success in `GroupAny`, the
+application decides whether to cancel the other jobs. If the success
+rule fails, failure takes precedence over interruption.
 
 The application selects a prediction independently of the outcome.
 For either aggregate, `GroupEtaMode.PARALLEL` takes the longest known
@@ -369,9 +387,10 @@ character to interrupt any partial escape sequence. It releases the
 scrolling margins, clears only confirmed rows, moves the cursor back to
 normal output and ends synchronized output. If recovery itself fails,
 the next render or cleanup retries it. The footer keeps the last safe row
-and its terminal height. A resize or unknown dimensions invalidate that
-row permanently, so the retry can restore the terminal without erasing
-application output. Once the write succeeds, only the flush can be retried.
+and its terminal height. A change in height or an unknown dimension
+invalidates that row permanently, even if a later retry sees the original
+height again. A width change alone leaves row positions valid.
+Once the cleanup write succeeds, only the flush can be retried.
 A later draw starts with a fresh reservation.
 
 `Footer.finish()` releases the scrolling margins before requesting the optional
