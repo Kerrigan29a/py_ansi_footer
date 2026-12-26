@@ -2106,19 +2106,22 @@ class GroupTests(TestCase):
             self.assertIsNone(group.eta_seconds())
             self.assertNotIn("ETA", "".join(group.view(60, DEFAULT_STYLE)))
 
-    def test_group_eta_is_zero_when_no_stateful_children_are_running(self) -> None:
+    def test_group_eta_for_empty_pending_and_finished_children(self) -> None:
         group = GroupAll(
             "Tasks",
             eta_mode=GroupEtaMode.PARALLEL,
             show_elapsed=False,
         ).start()
-        group.add(EtaSpyWidget(["Done"], 10, state=StatusState.SUCCESS))
-
+        self.assertIsNone(group.eta_seconds())
+        child = group.add(EtaSpyWidget(["Task"], 10, state=StatusState.PENDING))
+        self.assertIsNone(group.eta_seconds())
+        child.set_state(StatusState.SUCCESS)
         self.assertEqual(group.eta_seconds(), 0)
         line = group.view(30, DEFAULT_STYLE)[0]
         self.assertTrue(line.startswith("⠋ Tasks"))
         self.assertTrue(line.endswith("(ETA 00:00:00)"))
         self.assertEqual(len(line), 30)
+        self.assertEqual(child.eta_calls, 0)
 
     def test_group_all_finish_uses_all_success_policy(self) -> None:
         group = GroupAll("Tasks", eta_mode=GroupEtaMode.NONE, show_elapsed=False)
@@ -2150,7 +2153,7 @@ class GroupTests(TestCase):
         group = GroupAny(
             "Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False
         ).start()
-        group.add(EtaSpyWidget(["Failed"], 1, state=StatusState.FAILURE))
+        failed = group.add(EtaSpyWidget(["Failed"], 200, state=StatusState.FAILURE))
         group.add(EtaSpyWidget(["Running"], 100))
 
         self.assertEqual(group.eta_seconds(), 100)
@@ -2158,6 +2161,7 @@ class GroupTests(TestCase):
         self.assertTrue(line.startswith("⠋ Tasks"))
         self.assertTrue(line.endswith("(ETA 00:01:40)"))
         self.assertEqual(len(line), 30)
+        self.assertEqual(failed.eta_calls, 0)
 
     def test_group_any_eta_is_unknown_without_known_eta_children(self) -> None:
         group = GroupAny(
@@ -2173,10 +2177,11 @@ class GroupTests(TestCase):
         self.assertEqual(len(line), 30)
 
     def test_group_eta_ignores_non_callable_eta_seconds_attribute(self) -> None:
-        group = GroupAny("Tasks", eta_mode=GroupEtaMode.PARALLEL, show_elapsed=False)
+        group = GroupAny(eta_mode=GroupEtaMode.PARALLEL).start()
         group.add(NonCallableEtaWidget(["Info"]))
-
         self.assertIsNone(group.eta_seconds())
+        group.add(EtaSpyWidget(["Running"], 1))
+        self.assertEqual(group.eta_seconds(), 1)
 
     def test_group_eta_rejects_invalid_eta_seconds_return_value(self) -> None:
         group = GroupAny(
