@@ -13,6 +13,8 @@ During the 0.x series, minor releases can include breaking changes.
   their states or estimates. A failed state lookup leaves the group open.
 - Subclasses that inherit the built-in group or progress behavior now
   share one ETA sample with their parent headings on each draw.
+- Finishing a counter with a supplied ETA and no known total keeps its
+  elapsed time and rate in place when the ETA disappears.
 
 ## [0.8.0] - 2026-12-24
 

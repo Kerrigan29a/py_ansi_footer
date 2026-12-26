@@ -164,6 +164,23 @@ class ProgressEtaTests(TestCase):
         self.assertEqual(bar.eta_seconds(), 0.1)
         self.assertTrue(bar.view(40, STYLE)[0].endswith("(ETA 00:00:01)"))
 
+    def test_unknown_total_keeps_rate_and_elapsed_in_place_on_finish(self) -> None:
+        with patch(CLOCK, return_value=0) as clock:
+            bar = Progress(total=None, unit="files", show_rate=True).start()
+            clock.return_value = 2
+            bar.advance(4, eta_seconds=86401)
+            elapsed = "4 files 00:00:02"
+            with_rate = "4 files    2.0 files/s 00:00:02"
+            eta = " (ETA 1d 00:00:01)"
+            self.assertEqual(bar.view(31, STYLE), [with_rate])
+            self.assertEqual(bar.view(34, STYLE), [elapsed + eta])
+            self.assertEqual(bar.view(49, STYLE), [with_rate + eta])
+
+            bar.finish_as_success()
+            self.assertEqual(bar.view(31, STYLE), [with_rate])
+            self.assertEqual(bar.view(34, STYLE), [elapsed])
+            self.assertEqual(bar.view(49, STYLE), [with_rate])
+
     def test_invalid_update_leaves_label_count_and_eta_untouched(self) -> None:
         bar = Progress(total=10, label="First", show_elapsed=False).start()
         bar.update(2, eta_seconds=4)

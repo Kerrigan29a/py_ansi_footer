@@ -86,13 +86,18 @@ def _count_line(row: ProgressRow, columns: int, style: Style) -> str:
     if not row.started:
         return text
     suffix = row.elapsed
-    if len(suffix) > available:
+    reserved = cell_width(suffix)
+    if reserved > available:
         return text
-    if len(suffix) + row.eta_width <= available:
+    # A finished row hides its ETA but still reserves the same cells.
+    if reserved + row.eta_width <= available:
+        reserved += row.eta_width
         suffix += row.eta
-    if cell_width(row.rate) + cell_width(suffix) <= available:
+    rate_width = cell_width(row.rate)
+    if reserved + rate_width <= available:
+        reserved += rate_width
         suffix = row.rate + suffix
-    return _pad(text, columns - cell_width(suffix)) + suffix if suffix else text
+    return _pad(text, columns - reserved) + suffix if suffix else text
 
 
 class _BarLayout:
