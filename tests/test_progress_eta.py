@@ -16,6 +16,7 @@ from ansi_footer import (
     Progress,
     Segment,
     StatusState,
+    Text,
 )
 from ansi_footer.segment import cell_width
 
@@ -249,3 +250,29 @@ class ProgressEtaTests(TestCase):
                 cell_width(resized), 60 - cell_width(" <剩余 12d 00:00:01>")
             )
             self.assertEqual(group.view(20, wide)[0], "! Tests     00:00:05")
+
+    def test_failed_child_view_preserves_the_previous_heading_widths(self) -> None:
+        with patch(CLOCK, return_value=0) as clock:
+            root = GroupAll("Tests", eta_mode=GroupEtaMode.PARALLEL).start()
+            group = root.add(
+                GroupAny("Mirrors", eta_mode=GroupEtaMode.PARALLEL)
+            ).start()
+            bar = group.add(Progress(total=10)).start()
+            note = group.add(Text("Details"))
+            clock.return_value = 5
+            bar.advance(eta_seconds=12 * 86400)
+            before = root.view(60, STYLE)
+            bar.advance(eta_seconds=1)
+            with patch.object(note, "view", side_effect=RuntimeError("unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                    root.view(60, STYLE)
+
+            bar.finish_as_success()
+            group.finish()
+            root.finish()
+            after = root.view(60, STYLE)
+            for index in (0, 1):
+                self.assertTrue(before[index].endswith("00:00:05 (ETA 12d 00:00:00)"))
+                self.assertEqual(
+                    after[index].index("00:00:05"), before[index].index("00:00:05")
+                )

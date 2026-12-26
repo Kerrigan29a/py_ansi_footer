@@ -15,6 +15,8 @@ During the 0.x series, minor releases can include breaking changes.
   share one ETA sample with their parent headings on each draw.
 - Groups honor a custom `view()` or `eta_seconds()` on an individual widget
   when drawing the tree.
+- A failed child view leaves the previous ETA width in place when its
+  group finishes.
 - Finishing a counter with a supplied ETA and no known total keeps its
   elapsed time and rate in place when the ETA disappears.
 - `has_dark_background()` rejects nonfinite and oversized timeouts before

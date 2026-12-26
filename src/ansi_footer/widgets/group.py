@@ -3,7 +3,7 @@
 
 """Tree layout, explicit task outcomes and aggregate outcomes."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from inspect import getattr_static
@@ -234,11 +234,17 @@ class _AggregateGroup(_GroupBase):
 
         selected = [_sample(child, style, animation_step) for child in widgets]
         remaining = self._aggregate_eta(selected)
+        return _GroupFrame(
+            heading,
+            selected,
+            remaining=remaining,
+            eta=render_eta(remaining, style.eta),
+            remember_eta=self._remember_eta,
+        )
+
+    def _remember_eta(self, remaining: Optional[float]) -> None:
         with self._lock:
             self._last_display_eta = remaining
-        return _GroupFrame(
-            heading, selected, remaining, render_eta(remaining, style.eta)
-        )
 
     def _aggregate_eta(self, widgets: Sequence[FrameChild]) -> Optional[float]:
         children = _stateful_children(widgets)
@@ -295,6 +301,7 @@ class _GroupFrame:
     widgets: Sequence[FrameChild]
     remaining: Optional[float] = None
     eta: str = ""
+    remember_eta: Optional[Callable[[Optional[float]], None]] = None
 
     @property
     def state(self) -> StatusState:
@@ -327,6 +334,9 @@ class _GroupFrame:
                 prefix = first_prefix if child_index == 0 else next_prefix
                 lines.append(_prefixed_line(prefix, line, columns, style))
 
+        # A failed child view must leave the previous heading width intact.
+        if self.remember_eta is not None:
+            self.remember_eta(self.remaining)
         return lines
 
 
