@@ -49,33 +49,34 @@ class _Run:
     """Keep the clock and cumulative count at the last accepted observation."""
 
     def __init__(self, total: int, current: int, clock: Callable[[], float]) -> None:
-        self.total = require_positive_int(total, "total")
-        self.initial = self.current = require_non_negative_int(current, "current")
+        self._total = require_positive_int(total, "total")
+        self._initial = self._current = require_non_negative_int(current, "current")
         self._timed_count = current
         if current > total:
             raise ValueError("current must not exceed total")
-        self.clock = clock
-        self.started = self.previous = clock()
-        if not isfinite(self.started):
+        self._clock = clock
+        self._started_at = self._last_report_at = clock()
+        if not isfinite(self._started_at):
             raise ValueError("clock must return finite seconds")
 
     def sample(self, current: int) -> tuple[float, int, int]:
+        """Return elapsed seconds, work since construction and work left."""
         require_non_negative_int(current, "current")
-        if not self.current <= current <= self.total:
+        if not self._current <= current <= self._total:
             raise ValueError("current must not decrease or exceed total")
-        now = self.clock()
-        elapsed = now - self.started
-        if now < self.previous or not isfinite(elapsed):
+        now = self._clock()
+        elapsed = now - self._started_at
+        if now < self._last_report_at or not isfinite(elapsed):
             raise ValueError("clock must return finite, nondecreasing seconds")
-        self.previous = now
-        self.current = current
-        return elapsed, current - self.initial, self.total - current
+        self._last_report_at = now
+        self._current = current
+        return elapsed, current - self._initial, self._total - current
 
     def interval(self, current: int) -> tuple[float, Optional[float], int]:
         """Carry same-tick work forward until a rate can be measured."""
-        previous = self.previous
+        previous = self._last_report_at
         _, _, left = self.sample(current)
-        dt = self.previous - previous
+        dt = self._last_report_at - previous
         rate = finite_ratio(current - self._timed_count, dt)
         if dt > 0:
             self._timed_count = current
@@ -133,26 +134,30 @@ class MovingAverageEstimator:
         self._window = _positive_seconds(window, "window")
         self._run = _Run(total, current, clock)
         self._points = deque([(0.0, 0)])
-        self._last_advance = 0.0
+        self._last_advance = (0.0, 0)
 
     def update(self, current: int) -> Optional[float]:
         """Estimate from the recent rate. A window with no work returns `None`."""
-        previous = self._run.current - self._run.initial
         elapsed, done, left = self._run.sample(current)
         if not left:
             return 0.0
+
+        # A report can advance the count before the first clock tick.
+        point = (elapsed, done)
+        last_advance_at, previous_done = self._last_advance
+        if done > previous_done:
+            self._last_advance = point
         if not elapsed:
             return None
+
         start = max(0.0, elapsed - self._window)
         points = self._points
         # Merging dense reports must never extend the life of a burst.
         # Once it expires, interpolate new work from the last report only.
-        if elapsed - self._last_advance >= self._window:
-            when = points[-1][0]
+        if elapsed - last_advance_at >= self._window:
+            last_report_at = points[-1][0]
             points.clear()
-            points.append((when, previous))
-        if done > previous:
-            self._last_advance = elapsed
+            points.append((last_report_at, previous_done))
 
         # Coalesce interior points in dense runs. Always retain the latest
         # endpoint in case the next observation comes after a long pause.
@@ -160,7 +165,7 @@ class MovingAverageEstimator:
             points[-1][0] == elapsed or elapsed - points[-2][0] < self._window / 256
         ):
             points.pop()
-        points.append((elapsed, done))
+        points.append(point)
         while len(points) > 1 and points[1][0] <= start:
             points.popleft()
         t0, n0 = points[0]

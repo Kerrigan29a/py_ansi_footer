@@ -118,6 +118,17 @@ class RateEstimatorTests(TestCase):
         self.assertIsNone(window.update(10))
         self.assertEqual(window.update(20), 80)
 
+    def test_rejected_report_cannot_extend_a_resumed_burst(self) -> None:
+        clock = Mock(side_effect=[0, 0, 1, 0.5, 5, 6])
+        window = MovingAverageEstimator(total=100, current=40, window=5, clock=clock)
+        self.assertIsNone(window.update(50))
+        self.assertEqual(window.update(50), 5)
+        with self.assertRaises(ValueError):
+            window.update(70)  # The clock went backwards.
+        self.assertIsNone(window.update(50))
+        # Ten new units in five seconds, forty left.
+        self.assertEqual(window.update(60), 20)
+
     def test_repeated_reports_cannot_extend_the_last_advance(self) -> None:
         for first in (0.0, 1 / 64):
             with self.subTest(first=first):
