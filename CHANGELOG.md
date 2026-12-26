@@ -5,6 +5,10 @@ During the 0.x series, minor releases can include breaking changes.
 
 ## [Unreleased]
 
+## [0.9.0rc1] - 2026-12-26
+
+This release candidate is available on GitHub only.
+
 ### Changed
 
 - **Breaking change.** Boolean timeouts in `has_dark_background()` now
@@ -219,7 +223,8 @@ This release candidate is available on GitHub only.
 - First release with a live ANSI footer, text and status rows, progress
   bars, nested task groups, terminal titles and Unicode and ASCII styles.
 
-[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.9.0rc1...HEAD
+[0.9.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.8.0...v0.9.0rc1
 [0.8.0]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.8.0
 [0.8.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.7.0rc1...v0.8.0rc1
 [0.7.0rc1]: https://github.com/Kerrigan29a/py_ansi_footer/compare/v0.6.0...v0.7.0rc1
